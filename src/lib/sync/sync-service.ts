@@ -15,6 +15,7 @@ import { metricsFromDailyRows, type DailyInsightRow } from '@/lib/scoring/metric
 import { recommendationFromSignals } from '@/lib/scoring/recommendations'
 import { calculateScore } from '@/lib/scoring/score'
 import { detectSignals } from '@/lib/scoring/signals'
+import { getUserScoringConfig } from '@/lib/scoring/user-config'
 
 // ─── Concurrency Lock ───
 const activeSyncs = new Map<string, number>()
@@ -207,6 +208,9 @@ async function runMetricsEngine(userId: string): Promise<{ scores: number; signa
   const today = new Date().toISOString().split('T')[0]
   const timeWindow = 'last_7d'
 
+  // Metas personalizadas del usuario (CPA/ROAS). Fallback a defaults genéricos.
+  const config = await getUserScoringConfig(supabase, userId)
+
   // Mark previous outputs as not current
   await supabase.from('campaign_scores').update({ is_current: false }).eq('user_id', userId).eq('is_current', true)
   await supabase.from('campaign_signals').update({ is_current: false }).eq('user_id', userId).eq('is_current', true)
@@ -236,9 +240,9 @@ async function runMetricsEngine(userId: string): Promise<{ scores: number; signa
 
     // Pipeline
     const metrics = metricsFromDailyRows(rows as DailyInsightRow[])
-    const classification = classifyCampaign(metrics)
+    const classification = classifyCampaign(metrics, config)
     const score = calculateScore(metrics, classification)
-    const signals = detectSignals({ metrics, classification, score })
+    const signals = detectSignals({ metrics, classification, score, config })
     const rec = recommendationFromSignals(signals, classification, metrics, score)
 
     // Persist score snapshot

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
 import {
   Settings, CheckCircle2, XCircle, AlertTriangle, Loader2,
-  KeyRound, Link2, RefreshCw, Eye, EyeOff, Clock,
+  KeyRound, Link2, RefreshCw, Eye, EyeOff, Clock, Target,
 } from 'lucide-react'
 
 type MetaStatus = 'connected' | 'expired' | 'invalid' | 'missing' | null
@@ -26,6 +26,13 @@ export default function SettingsPage() {
   const [showToken, setShowToken] = useState(false)
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
 
+  // Objetivos (metas personalizadas que usa el motor de scoring)
+  const [goals, setGoals] = useState({ target_cpa: '', target_roas: '', monthly_budget: '' })
+  const [goalsLoading, setGoalsLoading] = useState(true)
+  const [savingGoals, setSavingGoals] = useState(false)
+  const [goalsResult, setGoalsResult] = useState<{ ok: boolean; message: string } | null>(null)
+  const [goalsAreDefault, setGoalsAreDefault] = useState(false)
+
   async function loadStatus() {
     setLoading(true)
     try {
@@ -38,7 +45,49 @@ export default function SettingsPage() {
     setLoading(false)
   }
 
-  useEffect(() => { loadStatus() }, [])
+  async function loadGoals() {
+    setGoalsLoading(true)
+    try {
+      const res = await fetch('/api/settings/goals')
+      const data = await res.json()
+      setGoals({
+        target_cpa: data.target_cpa != null ? String(data.target_cpa) : '',
+        target_roas: data.target_roas != null ? String(data.target_roas) : '',
+        monthly_budget: data.monthly_budget != null ? String(data.monthly_budget) : '',
+      })
+      setGoalsAreDefault(Boolean(data.is_default))
+    } catch {
+      // deja los inputs vacíos
+    }
+    setGoalsLoading(false)
+  }
+
+  async function saveGoals() {
+    const cpa = parseFloat(goals.target_cpa)
+    const roas = parseFloat(goals.target_roas)
+    const budget = goals.monthly_budget ? parseFloat(goals.monthly_budget) : 0
+    if (!(cpa > 0) || !(roas > 0)) {
+      setGoalsResult({ ok: false, message: 'CPA objetivo y ROAS mínimo deben ser mayores a 0' })
+      return
+    }
+    setSavingGoals(true)
+    setGoalsResult(null)
+    try {
+      const res = await fetch('/api/settings/goals', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_cpa: cpa, target_roas: roas, monthly_budget: budget }),
+      })
+      const data = await res.json()
+      setGoalsResult({ ok: data.ok, message: data.message })
+      if (data.ok) setGoalsAreDefault(false)
+    } catch {
+      setGoalsResult({ ok: false, message: 'Error al guardar' })
+    }
+    setSavingGoals(false)
+  }
+
+  useEffect(() => { loadStatus(); loadGoals() }, [])
 
   async function handleConnect() {
     if (!token.trim() || !accountId.trim()) {
@@ -191,6 +240,72 @@ export default function SettingsPage() {
             {connecting ? 'Conectando...' : connection?.status === 'connected' ? 'Actualizar conexión' : 'Conectar'}
           </button>
         </div>
+      </div>
+
+      {/* Objetivos / Metas */}
+      <div className="glass rounded-2xl p-5">
+        <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold text-white">
+          <Target className="h-4 w-4 text-zinc-400" />
+          Tus objetivos
+        </h2>
+        <p className="mb-4 text-xs text-zinc-500">
+          AdPilot usa estas metas para clasificar tus campañas (ganadora / en riesgo / perdedora).
+          {goalsAreDefault && ' Ahora mismo está usando valores genéricos.'}
+        </p>
+
+        {goalsLoading ? (
+          <div className="flex items-center gap-2 py-3">
+            <Loader2 className="h-4 w-4 animate-spin text-blue-400" />
+            <span className="text-sm text-zinc-400">Cargando objetivos...</span>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-zinc-400">CPA objetivo ($)</label>
+                <input type="number" min="0" step="0.01" inputMode="decimal"
+                  value={goals.target_cpa}
+                  onChange={e => setGoals(g => ({ ...g, target_cpa: e.target.value }))}
+                  placeholder="15"
+                  className="w-full rounded-xl border border-white/[0.12] bg-white/[0.04] px-4 py-3 text-sm text-white placeholder-white/30 outline-none transition-all focus:border-blue-400/50 focus:bg-white/[0.08]" />
+                <p className="mt-1 text-[10px] text-zinc-600">Máx. que pagas por conversión</p>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-zinc-400">ROAS mínimo (x)</label>
+                <input type="number" min="0" step="0.1" inputMode="decimal"
+                  value={goals.target_roas}
+                  onChange={e => setGoals(g => ({ ...g, target_roas: e.target.value }))}
+                  placeholder="2.5"
+                  className="w-full rounded-xl border border-white/[0.12] bg-white/[0.04] px-4 py-3 text-sm text-white placeholder-white/30 outline-none transition-all focus:border-blue-400/50 focus:bg-white/[0.08]" />
+                <p className="mt-1 text-[10px] text-zinc-600">Retorno mínimo por cada $1</p>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-zinc-400">Presupuesto mensual ($)</label>
+                <input type="number" min="0" step="1" inputMode="decimal"
+                  value={goals.monthly_budget}
+                  onChange={e => setGoals(g => ({ ...g, monthly_budget: e.target.value }))}
+                  placeholder="3000"
+                  className="w-full rounded-xl border border-white/[0.12] bg-white/[0.04] px-4 py-3 text-sm text-white placeholder-white/30 outline-none transition-all focus:border-blue-400/50 focus:bg-white/[0.08]" />
+                <p className="mt-1 text-[10px] text-zinc-600">Referencia (opcional)</p>
+              </div>
+            </div>
+
+            {goalsResult && (
+              <div className={cn('rounded-lg px-3 py-2 text-xs',
+                goalsResult.ok ? 'bg-green-400/10 text-green-400' : 'bg-red-400/10 text-red-400')}>
+                {goalsResult.ok ? <CheckCircle2 className="mr-1 inline h-3 w-3" /> : <XCircle className="mr-1 inline h-3 w-3" />}
+                {goalsResult.message}
+              </div>
+            )}
+
+            <button onClick={saveGoals} disabled={savingGoals}
+              className="flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed">
+              {savingGoals ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Target className="h-3.5 w-3.5" />}
+              {savingGoals ? 'Guardando...' : 'Guardar objetivos'}
+            </button>
+            <p className="text-[10px] text-zinc-600">Tras guardar, re-sincroniza para que AdPilot recalcule con tus metas.</p>
+          </div>
+        )}
       </div>
 
       {/* Info */}
