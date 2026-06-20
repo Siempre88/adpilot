@@ -1,10 +1,30 @@
-# Skills System - SaaS Factory V4
+# Skills System - SaaS Factory V5
 
 > Todo es un Skill. Hot reload. Auto-discovery. Zero config.
+> **V5: la fabrica no solo construye — OPERA negocios.** Construye → lanza → opera → aprende.
 
 ---
 
-## Inventario de Skills (25 total)
+## Skills de Operacion de Negocio (NUEVOS en V5)
+
+| Skill | Comando | Pilar | Descripcion |
+|-------|---------|-------|-------------|
+| `factory-brain` | `/factory-brain` | Aprendizaje compuesto | Meta-memoria GLOBAL cross-proyecto. La fabrica aprende ENTRE proyectos |
+| `outcomes` | `/outcomes` | Cierre del loop | Ingiere revenue/conversion/activacion reales y los retroalimenta |
+| `acquisition` | `/acquisition` | Distribucion | SEO programatico + contenido + redes + ads → primeros usuarios |
+| `mission-control` | `/mission-control` | Operacion autonoma | Dashboard del portafolio completo |
+| `guardian` | `/guardian` | Operacion autonoma | Vigila produccion, auto-fix con freno humano |
+| `vertical-pack` | `/vertical-pack` | Compounding | Convierte un proyecto terminado en pack/skill reusable |
+| `parallel-build` | `/parallel-build` | Velocidad y calidad | Construccion multi-agente + verificacion adversarial (Workflow) |
+| `quality-gates` | `/quality-gates` | Velocidad y calidad | Gates duros: typecheck, a11y, CWV, conversion, costo-IA |
+| `cost-optimizer` | `/cost-optimizer` | Velocidad y calidad | Unit economics + routing de modelos por costo |
+| `compliance` | `/compliance` | Blind spot | Privacidad, terminos, cookies, biometria, borrado de datos |
+| `onboarding` | `/onboarding` | Blind spot | First-run experience → activacion al primer valor |
+| `i18n` | `/i18n` | Blind spot | Internacionalizacion LatAm-first (es-MX / en-US) |
+
+---
+
+## Inventario de Skills de Construccion (V4)
 
 ### Invocables por el Usuario (/)
 
@@ -149,5 +169,22 @@ mkdir .claude/skills/mi-skill
 
 ---
 
-*SaaS Factory V4: Todo es un Skill.*
+## Evolucion V4 → V5
+
+| V4 (construir) | V5 (construir Y operar) |
+|----------------|-------------------------|
+| El loop termina en "deployado" | El loop sigue: medir → adquirir → operar → aprender |
+| Memoria POR proyecto | + Memoria GLOBAL cross-proyecto (`factory-brain`) |
+| Ciega a resultados | Ingiere revenue/conversion reales (`outcomes`) |
+| Sin distribucion | Motor de adquisicion (`acquisition`) |
+| Reactiva (espera ordenes) | + Operacion autonoma con freno humano (`guardian`) |
+| Construccion secuencial | + Construccion paralela multi-agente (`parallel-build`) |
+| "Funciona" como meta | + "Bueno y rentable": gates duros (`quality-gates`, `cost-optimizer`) |
+| Sin cumplimiento legal | Privacidad/biometria/borrado de datos (`compliance`) |
+| Pantallas vacias | First-run experience (`onboarding`) |
+| Espanol hardcodeado | Internacionalizacion LatAm-first (`i18n`) |
+
+---
+
+*SaaS Factory V5: La fabrica construye, lanza, opera y aprende.*
 *Basado en Claude Code Skills 2.0 (CC 2.1.0+)*
