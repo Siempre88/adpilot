@@ -57,14 +57,14 @@ async function graphFetch<T>(path: string, params: Record<string, string> = {}):
   return json as T
 }
 
-export async function validateMetaToken(): Promise<{
+export async function validateMetaToken(inputToken?: string): Promise<{
   status: 'connected' | 'expired' | 'invalid' | 'missing'
   message: string
 }> {
-  const token = process.env.META_ACCESS_TOKEN
-  const accountId = process.env.META_AD_ACCOUNT_ID
-  if (!token || !accountId) {
-    return { status: 'missing', message: 'META_ACCESS_TOKEN o META_AD_ACCOUNT_ID no configurados' }
+  // Prioridad: token explícito (por-usuario) → credenciales del request → env (solo dev)
+  const token = inputToken || _requestToken || process.env.META_ACCESS_TOKEN
+  if (!token) {
+    return { status: 'missing', message: 'No hay token de Meta. Conecta tu cuenta en Configuración.' }
   }
   try {
     const res = await fetch(`${GRAPH_API_BASE}/debug_token?input_token=${token}&access_token=${token}`)
