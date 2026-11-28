@@ -14,8 +14,16 @@ import {
   getAccountInsightsDaily,
   type MetaCredentials,
 } from '@/lib/meta/client'
-import { extractConversions, extractRevenue, insightsCutoffDate } from '@/lib/meta/transform'
-import { classifyCampaign } from '@/lib/scoring/classify'
+import {
+  conversionEvent,
+  extractConversions,
+  extractLandingPageViews,
+  extractLinkClicks,
+  extractRevenue,
+  insightsCutoffDate,
+} from '@/lib/meta/transform'
+import { classifyCampaign, profitabilityUnknown } from '@/lib/scoring/classify'
+import { campaignResult, objectiveKind } from '@/lib/scoring/objective'
 import { metricsFromDailyRows, type DailyInsightRow } from '@/lib/scoring/metrics'
 import { recommendationFromSignals } from '@/lib/scoring/recommendations'
 import { calculateScore } from '@/lib/scoring/score'
@@ -185,6 +193,10 @@ async function syncInsights(userId: string, creds: MetaCredentials): Promise<num
       conversions,
       conversion_value: Math.round(conversionValue * 100) / 100,
       cost_per_conversion: conversions > 0 ? Math.round((spend / conversions) * 100) / 100 : 0,
+      // Resultado de campañas de Tráfico + qué evento se contó como conversión
+      landing_page_views: Math.round(extractLandingPageViews(i.actions)),
+      link_clicks: Math.round(extractLinkClicks(i.actions)),
+      conversion_event: conversionEvent(i.actions),
     })
   }
 
@@ -204,7 +216,10 @@ async function syncInsights(userId: string, creds: MetaCredentials): Promise<num
 //   campaign_scores, campaign_signals, recommendations
 // Versioned by snapshot_date + is_current flag.
 
-async function runMetricsEngine(userId: string): Promise<{ scores: number; signals: number; recs: number }> {
+async function runMetricsEngine(
+  userId: string,
+  accountId: string
+): Promise<{ scores: number; signals: number; recs: number }> {
   const supabase = await createClient()
   const today = new Date().toISOString().split('T')[0]
   const timeWindow = 'last_7d'
@@ -212,8 +227,9 @@ async function runMetricsEngine(userId: string): Promise<{ scores: number; signa
   // analizarse con datos viejos como si fueran "los últimos 7 días".
   const cutoff = insightsCutoffDate(7)
 
-  // Metas personalizadas del usuario (CPA/ROAS). Fallback a defaults genéricos.
-  const config = await getUserScoringConfig(supabase, userId)
+  // Metas de ESTA cuenta (costo máximo por conversión / ROAS). Si no hay, el
+  // motor lo sabe (hasUserTargetCPA = false) y no afirma rentabilidad.
+  const config = await getUserScoringConfig(supabase, userId, accountId)
 
   // Mark previous outputs as not current
   await supabase.from('campaign_scores').update({ is_current: false }).eq('user_id', userId).eq('is_current', true)
@@ -235,7 +251,7 @@ async function runMetricsEngine(userId: string): Promise<{ scores: number; signa
   for (const c of campaigns) {
     const { data: rows } = await supabase
       .from('ad_insights_daily')
-      .select('spend, impressions, clicks, ctr, cpc, cpm, conversions, conversion_value, frequency, reach')
+      .select('spend, impressions, clicks, ctr, cpc, cpm, conversions, conversion_value, frequency, reach, landing_page_views, link_clicks, conversion_event')
       .eq('campaign_id', c.id)
       .gte('date', cutoff)
       .order('date', { ascending: false })
@@ -243,12 +259,20 @@ async function runMetricsEngine(userId: string): Promise<{ scores: number; signa
 
     if (!rows || rows.length === 0) continue
 
-    // Pipeline
+    // Pipeline — cada campaña se evalúa contra su objetivo.
+    const objective = objectiveKind(c.objective)
+    const event = dominantConversionEvent(rows)
     const metrics = metricsFromDailyRows(rows as DailyInsightRow[])
-    const classification = classifyCampaign(metrics, config)
-    const score = calculateScore(metrics, classification)
-    const signals = detectSignals({ metrics, classification, score, config })
-    const rec = recommendationFromSignals(signals, classification, metrics, score)
+    const classification = classifyCampaign(metrics, config, objective)
+    const unknownProfit = profitabilityUnknown(metrics, config, objective)
+    const score = calculateScore(metrics, classification, { profitabilityUnknown: unknownProfit })
+    const signals = detectSignals({ metrics, classification, score, config, objective })
+    const rec = recommendationFromSignals(signals, classification, metrics, score, {
+      objective,
+      config,
+      conversionEvent: event,
+    })
+    const result = campaignResult(objective, metrics, event)
 
     // Persist score snapshot
     const { error: scoreErr } = await supabase.from('campaign_scores').upsert(
@@ -260,7 +284,13 @@ async function runMetricsEngine(userId: string): Promise<{ scores: number; signa
         score: score.score,
         confidence: score.confidence,
         classification,
-        metrics_snapshot: metrics as unknown as Record<string, unknown>,
+        metrics_snapshot: {
+          ...metrics,
+          objectiveKind: objective,
+          conversionEvent: event,
+          result,
+          profitabilityUnknown: unknownProfit,
+        } as unknown as Record<string, unknown>,
         is_current: true,
       },
       { onConflict: 'user_id,campaign_id,snapshot_date,time_window' }
@@ -309,6 +339,13 @@ async function runMetricsEngine(userId: string): Promise<{ scores: number; signa
   return { scores: scoresWritten, signals: signalsWritten, recs: recsWritten }
 }
 
+// Evento de conversión de la ventana: el único presente, o 'mixed' si hay varios.
+function dominantConversionEvent(rows: { conversion_event?: string | null }[]): string | null {
+  const events = new Set(rows.map(r => r.conversion_event).filter((e): e is string => Boolean(e)))
+  if (events.size === 0) return null
+  return events.size === 1 ? [...events][0] : 'mixed'
+}
+
 const actionLabels: Record<string, string> = {
   PAUSE: 'Pausar',
   SCALE: 'Escalar',
@@ -353,7 +390,7 @@ export async function fullSync(userId: string, token: string, accountId: string)
     const creds: MetaCredentials = { token, accountId }
     const campaignsSynced = await syncCampaigns(userId, creds)
     const insightsSynced = await syncInsights(userId, creds)
-    const engine = await runMetricsEngine(userId)
+    const engine = await runMetricsEngine(userId, accountId)
 
     if (syncId) {
       await supabase

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { cn, formatCurrency, formatPercent } from '@/lib/utils'
 import {
   ArrowUpDown, Loader2, TrendingUp, Pause, Eye, Palette, Target, Clock,
-  Filter, ChevronDown, TrendingDown, ExternalLink,
+  Filter, TrendingDown, ExternalLink, Info,
 } from 'lucide-react'
 import type { CampaignClassification, CampaignWithMetrics, RecommendationAction, RecommendationConfidence } from '@/shared/types/database'
 
@@ -36,9 +36,20 @@ const confidenceDots: Record<RecommendationConfidence, { dots: number; color: st
   low: { dots: 1, color: 'bg-zinc-500', label: 'Baja' },
 }
 
-type SortKey = 'name' | 'total_spend' | 'avg_ctr' | 'avg_cpc' | 'total_conversions' | 'score'
+type SortKey = 'name' | 'total_spend' | 'avg_ctr' | 'avg_cpc' | 'score'
 
-function ScoreBadge({ score }: { score: number }) {
+const NO_VALUE = <span className="text-sm text-zinc-600">—</span>
+
+// Sin datos no hay nota: un 0 en rojo se lee como "campaña pésima", y no lo es.
+function ScoreBadge({ score, hasScore }: { score: number; hasScore: boolean }) {
+  if (!hasScore) {
+    return (
+      <div title="Sin datos en el periodo"
+        className="flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900/40 text-xs font-bold text-zinc-600">
+        —
+      </div>
+    )
+  }
   const color = score >= 70 ? 'text-green-400 border-green-500/30 bg-green-400/5'
     : score >= 45 ? 'text-yellow-400 border-yellow-500/30 bg-yellow-400/5'
     : score >= 20 ? 'text-orange-400 border-orange-500/30 bg-orange-400/5'
@@ -85,9 +96,12 @@ export function CampaignsTable({ maxCampaigns }: { maxCampaigns?: number } = {})
   const [loading, setLoading] = useState(true)
   const [sortKey, setSortKey] = useState<SortKey>('score')
   const [sortAsc, setSortAsc] = useState(false)
-  const [days, setDays] = useState<number | string>('all')
+  const [days, setDays] = useState<number>(7)
   const [expanded, setExpanded] = useState<string | null>(null)
   const [showFilters, setShowFilters] = useState(false)
+  // Por defecto solo se listan campañas con entrega en el periodo. Las demás
+  // (terminadas, pausadas, publicaciones antiguas) quedan tras un filtro.
+  const [showInactive, setShowInactive] = useState(false)
 
   // Filters
   const [recFilter, setRecFilter] = useState<RecommendationAction | 'ALL'>('ALL')
@@ -107,8 +121,12 @@ export function CampaignsTable({ maxCampaigns }: { maxCampaigns?: number } = {})
     else { setSortKey(key); setSortAsc(false) }
   }
 
+  const withData = campaigns.filter(c => c.has_data !== false)
+  const inactiveCount = campaigns.length - withData.length
+  const visible = showInactive ? campaigns : withData
+
   // Apply plan limit
-  const planLimited = maxCampaigns ? campaigns.slice(0, maxCampaigns) : campaigns
+  const planLimited = maxCampaigns ? visible.slice(0, maxCampaigns) : visible
 
   // Apply filters
   let filtered = planLimited
@@ -144,8 +162,8 @@ export function CampaignsTable({ maxCampaigns }: { maxCampaigns?: number } = {})
       <div className="mb-4 flex items-center justify-between">
         {/* Time filter */}
         <div className="flex items-center gap-2">
-          {[{ value: 1, label: '1d' }, { value: 3, label: '3d' }, { value: 7, label: '7d' },
-            { value: 14, label: '14d' }, { value: 30, label: '30d' }, { value: 'all', label: 'Todo' },
+          {[{ value: 1, label: 'Hoy' }, { value: 3, label: '3 días' }, { value: 7, label: '7 días' },
+            { value: 14, label: '14 días' },
           ].map(d => (
             <button key={String(d.value)} onClick={() => setDays(d.value)}
               className={cn('rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
@@ -212,7 +230,25 @@ export function CampaignsTable({ maxCampaigns }: { maxCampaigns?: number } = {})
       )}
 
       {/* Count */}
-      <p className="mb-2 text-xs text-zinc-500">{sorted.length} de {campaigns.length} campañas</p>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-zinc-500">
+          {sorted.length} {sorted.length === 1 ? 'campaña' : 'campañas'}
+          {showInactive ? '' : ' con actividad en el periodo'}
+        </p>
+        {inactiveCount > 0 && (
+          <button onClick={() => setShowInactive(v => !v)}
+            className="text-xs text-zinc-400 underline-offset-2 transition-colors hover:text-white hover:underline">
+            {showInactive ? 'Ocultar las que no tienen actividad' : `Mostrar ${inactiveCount} sin actividad`}
+          </button>
+        )}
+      </div>
+
+      {sorted.length === 0 && (
+        <div className="mb-3 rounded-xl border border-zinc-800 bg-zinc-900/40 px-4 py-6 text-center text-sm text-zinc-400">
+          Ninguna campaña tuvo entrega en este periodo.
+          {inactiveCount > 0 && !showInactive && ' Puedes ver las demás con "Mostrar sin actividad".'}
+        </div>
+      )}
 
       {/* Table */}
       <div className="overflow-x-auto rounded-xl border border-zinc-800">
@@ -226,7 +262,8 @@ export function CampaignsTable({ maxCampaigns }: { maxCampaigns?: number } = {})
               <th className="px-4 py-3 text-right"><SortHeader label="Gasto" sortKeyName="total_spend" /></th>
               <th className="px-4 py-3 text-right"><SortHeader label="CTR" sortKeyName="avg_ctr" /></th>
               <th className="px-4 py-3 text-right"><SortHeader label="CPC" sortKeyName="avg_cpc" /></th>
-              <th className="px-4 py-3 text-right"><SortHeader label="Conv." sortKeyName="total_conversions" /></th>
+              <th className="px-4 py-3 text-right"><span className="text-xs font-medium uppercase tracking-wider text-zinc-400">Resultado</span></th>
+              <th className="px-4 py-3 text-right"><span className="text-xs font-medium uppercase tracking-wider text-zinc-400">Costo / resultado</span></th>
             </tr>
           </thead>
           <tbody>
@@ -236,18 +273,25 @@ export function CampaignsTable({ maxCampaigns }: { maxCampaigns?: number } = {})
               const RecIcon = rec ? recIcons[rec.action] : Eye
               const recColor = rec ? recColors[rec.action] : 'text-zinc-400'
               const isExp = expanded === c.id
+              const hasData = c.has_data !== false
+              const hasScore = hasData && c.classification !== 'no_data'
+              const undecided = c.classification === 'learning' || c.classification === 'new'
+              const hasDelivery = c.total_impressions > 0
 
               return (
                 <tr key={c.id} onClick={() => setExpanded(isExp ? null : c.id)}
                   className={cn('border-b border-zinc-800/50 cursor-pointer transition-colors',
                     isExp ? 'bg-zinc-800/40' : 'hover:bg-zinc-800/20')}>
-                  <td className="px-3 py-3 text-center"><div className="flex justify-center"><ScoreBadge score={c.score} /></div></td>
+                  <td className="px-3 py-3 text-center"><div className="flex justify-center"><ScoreBadge score={c.score} hasScore={hasScore} /></div></td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       <span className="max-w-[200px] truncate text-sm font-medium text-white">{c.name}</span>
                       <span className={cn('whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-medium', style.className)}>{style.label}</span>
                     </div>
-                    {isExp && rec && (
+                    {c.objective_label && (
+                      <p className="mt-0.5 text-[10px] text-zinc-500">Objetivo: {c.objective_label}</p>
+                    )}
+                    {isExp && rec && hasScore && (
                       <div className="mt-2 rounded-lg border border-zinc-700/50 bg-zinc-900/80 p-3 space-y-2.5">
                         {/* 1. Recommendation + Confidence */}
                         <div className="flex items-center justify-between">
@@ -280,7 +324,14 @@ export function CampaignsTable({ maxCampaigns }: { maxCampaigns?: number } = {})
                     )}
                   </td>
                   <td className="px-4 py-3">
-                    {rec && (
+                    {!hasScore ? (
+                      <span className="text-xs text-zinc-600">Sin datos</span>
+                    ) : undecided ? (
+                      <div className="flex items-center gap-1.5" title="Con pocas horas o poco gasto no se recomienda ninguna acción">
+                        <Clock className="h-3.5 w-3.5 text-zinc-400" />
+                        <span className="text-xs font-medium text-zinc-400">Aún sin datos suficientes</span>
+                      </div>
+                    ) : rec && (
                       <div className="flex items-center gap-1.5">
                         <RecIcon className={cn('h-3.5 w-3.5', recColor)} />
                         <span className={cn('text-xs font-medium', recColor)}>{rec.label}</span>
@@ -288,25 +339,62 @@ export function CampaignsTable({ maxCampaigns }: { maxCampaigns?: number } = {})
                     )}
                   </td>
                   <td className="px-3 py-3 text-center">
-                    {rec && <div className="flex justify-center"><ConfidenceIndicator confidence={rec.confidence} /></div>}
+                    {rec && hasScore && !undecided && <div className="flex justify-center"><ConfidenceIndicator confidence={rec.confidence} /></div>}
                   </td>
-                  <td className="px-4 py-3 text-right text-sm text-white">{formatCurrency(c.total_spend)}</td>
+                  <td className="px-4 py-3 text-right text-sm text-white">{hasDelivery || c.total_spend > 0 ? formatCurrency(c.total_spend) : NO_VALUE}</td>
                   <td className="px-4 py-3 text-right">
-                    <span className={cn('text-sm', c.avg_ctr >= 1.5 ? 'text-green-400' : c.avg_ctr >= 0.8 ? 'text-yellow-400' : 'text-red-400')}>
-                      {formatPercent(c.avg_ctr)}
-                    </span>
+                    {hasDelivery ? (
+                      <span className={cn('text-sm', c.avg_ctr >= 1.5 ? 'text-green-400' : c.avg_ctr >= 0.8 ? 'text-yellow-400' : 'text-red-400')}>
+                        {formatPercent(c.avg_ctr)}
+                      </span>
+                    ) : NO_VALUE}
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <span className={cn('text-sm', c.avg_cpc <= 1.5 ? 'text-green-400' : c.avg_cpc <= 3 ? 'text-yellow-400' : 'text-red-400')}>
-                      {formatCurrency(c.avg_cpc)}
-                    </span>
+                    {c.total_clicks > 0 ? (
+                      <span className={cn('text-sm', c.avg_cpc <= 1.5 ? 'text-green-400' : c.avg_cpc <= 3 ? 'text-yellow-400' : 'text-red-400')}>
+                        {formatCurrency(c.avg_cpc)}
+                      </span>
+                    ) : NO_VALUE}
                   </td>
-                  <td className="px-4 py-3 text-right text-sm text-white">{c.total_conversions}</td>
+                  <td className="px-4 py-3 text-right">
+                    {!hasDelivery ? NO_VALUE : c.result_count == null ? (
+                      <span className="text-xs text-zinc-500" title="El objetivo de esta campaña no tiene un resultado comparable">No aplica</span>
+                    ) : (
+                      <div>
+                        <p className="text-sm text-white">{c.result_count}</p>
+                        <p className="text-[10px] text-zinc-500">{c.result_label}</p>
+                      </div>
+                    )}
+                    {hasDelivery && c.measures_conversions === false && (
+                      <p className="mt-0.5 text-[10px] text-zinc-600">no mide conversiones</p>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    {hasDelivery && c.cost_per_result != null ? (
+                      <div>
+                        <p className="text-sm text-white">{formatCurrency(c.cost_per_result)}</p>
+                        <p className="text-[10px] text-zinc-500">por {c.result_unit}</p>
+                        {c.profitability_unknown && (
+                          <p className="mt-0.5 text-[10px] text-amber-400" title="Define tu costo máximo por conversión en Configuración">
+                            falta tu meta de costo
+                          </p>
+                        )}
+                      </div>
+                    ) : NO_VALUE}
+                  </td>
                 </tr>
               )
             })}
           </tbody>
         </table>
+      </div>
+
+      <div className="mt-3 flex items-start gap-2 text-[11px] leading-relaxed text-zinc-500">
+        <Info className="mt-0.5 h-3 w-3 shrink-0" />
+        <p>
+          La nota y la decisión se calculan con los últimos 7 días y según el objetivo de cada campaña.
+          Los borradores no aparecen: Meta no entrega por su API las campañas sin publicar.
+        </p>
       </div>
     </div>
   )

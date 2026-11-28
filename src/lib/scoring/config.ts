@@ -19,6 +19,15 @@ export interface ScoringConfig {
   highCPAFactor: number          // CPA real / target × este factor = high_cpa
   newCampaignMaxSpend: number    // bajo esto = "new/learning"
   learningMinImpressions: number // mínimo para salir de learning
+
+  // Datos mínimos antes de emitir una decisión
+  minDaysForDecision: number     // días con entrega en la ventana
+  minSpendForDecision: number    // $ gastados en la ventana
+
+  // ¿Las metas las definió el usuario? Si no, targetCPA/targetROAS son valores
+  // genéricos y NO se puede afirmar que una campaña es rentable o cara.
+  hasUserTargetCPA: boolean
+  hasUserTargetROAS: boolean
 }
 
 export const DEFAULT_CONFIG: ScoringConfig = {
@@ -36,4 +45,8 @@ export const DEFAULT_CONFIG: ScoringConfig = {
   highCPAFactor: 1.5,
   newCampaignMaxSpend: 5,
   learningMinImpressions: 1000,
+  minDaysForDecision: 2,
+  minSpendForDecision: 10,
+  hasUserTargetCPA: false,
+  hasUserTargetROAS: false,
 }

@@ -3,6 +3,8 @@
 // Cada insight termina en acción → cada Signal mapea a una Recommendation.
 
 import { DEFAULT_CONFIG, type ScoringConfig } from './config'
+import { profitabilityUnknown } from './classify'
+import { measuresConversions, type ObjectiveKind } from './objective'
 import type {
   CampaignClassification,
   MetricSet,
@@ -20,6 +22,8 @@ export interface SignalContext {
   classification: CampaignClassification
   score: ScoreResult
   config?: ScoringConfig
+  // Objetivo de la campaña: decide si tiene sentido exigirle conversiones.
+  objective?: ObjectiveKind
   // Contexto opcional para señales de tendencia (Día 4+):
   prevMetrics?: MetricSet
 }
@@ -28,7 +32,15 @@ export function detectSignals(ctx: SignalContext): Signal[] {
   const config = ctx.config ?? DEFAULT_CONFIG
   const signals: Signal[] = []
 
-  if (ctx.classification === 'no_data') return signals
+  // Sin datos suficientes no se emite ninguna señal: una decisión con pocas
+  // horas o pocos dólares es ruido presentado como certeza.
+  if (
+    ctx.classification === 'no_data' ||
+    ctx.classification === 'learning' ||
+    ctx.classification === 'new'
+  ) {
+    return signals
+  }
 
   signals.push(...detectZombie(ctx, config))
   signals.push(...detectCreativeFatigue(ctx, config))
@@ -53,6 +65,16 @@ export function detectSignals(ctx: SignalContext): Signal[] {
   return Array.from(map.values()).sort((a, b) => bySeverity[a.severity] - bySeverity[b.severity])
 }
 
+// ─── Contexto de objetivo ───
+
+function tracksConversions(ctx: SignalContext): boolean {
+  return measuresConversions(ctx.objective ?? 'unknown', ctx.metrics)
+}
+
+function isProfitabilityUnknown(ctx: SignalContext, c: ScoringConfig): boolean {
+  return profitabilityUnknown(ctx.metrics, c, ctx.objective ?? 'unknown')
+}
+
 // ─── Individual rules ───
 // Each returns [] (no signal) or [signal]. Pure functions.
 
@@ -60,8 +82,10 @@ function detectZombie(ctx: SignalContext, c: ScoringConfig): Signal[] {
   const m = ctx.metrics
   if (m.conversions > 0) return []
 
-  // Excluye objectives donde conversiones no son la meta
-  // (esa lógica vive en el caller; acá usamos una regla simple sobre métricas)
+  // Solo aplica a campañas que miden conversiones. En Tráfico, Interacción o
+  // Reconocimiento, 0 conversiones es lo esperado, no un "gasto sin retorno".
+  if (!tracksConversions(ctx)) return []
+
   const dailySpend = m.daysCovered > 0 ? m.spend / m.daysCovered : m.spend
 
   if (m.spend > c.zombieMinSpendStrict) {
@@ -131,6 +155,9 @@ function detectHighCpa(ctx: SignalContext, c: ScoringConfig): Signal[] {
   const m = ctx.metrics
   if (m.conversions === 0) return []                // covered by zombie
   if (!m.hasRevenue && m.cpa === 0) return []        // sin tracking
+  // Sin meta definida por el usuario, targetCPA es un valor genérico: decir
+  // "tu CPA está por encima del target" sería inventar el target.
+  if (!c.hasUserTargetCPA) return []
   if (m.cpa <= c.targetCPA * c.highCPAFactor) return []
 
   const dailyExcess = ((m.cpa - c.targetCPA) * m.conversions) / Math.max(m.daysCovered, 1)
@@ -153,10 +180,15 @@ function detectReadyToScale(ctx: SignalContext, c: ScoringConfig): Signal[] {
   if (m.spend < c.scaleMinSpend) return []
   if (ctx.score.score < c.scaleMinScore) return []
   if (m.frequency > c.fatigueFrequencyMin) return []  // fatiga inminente bloquea escalar
+  // No se propone meter más dinero si no se sabe que la campaña es rentable.
+  if (isProfitabilityUnknown(ctx, c)) return []
 
+  const byCost = !m.hasRevenue && tracksConversions(ctx)
   const conditionMet = m.hasRevenue
     ? m.roas >= c.scaleMinROAS
-    : m.ctr >= 1.5 && m.cpc < 0.5
+    : byCost
+      ? m.conversions > 0 && m.cpa <= c.targetCPA
+      : m.ctr >= 1.5 && m.cpc < 0.5
   if (!conditionMet) return []
 
   const dailySpend = m.daysCovered > 0 ? m.spend / m.daysCovered : 0
@@ -170,6 +202,8 @@ function detectReadyToScale(ctx: SignalContext, c: ScoringConfig): Signal[] {
     confidence: ctx.score.confidence,
     explanation: m.hasRevenue
       ? `ROAS ${m.roas.toFixed(1)}x con score ${ctx.score.score}/100. Subir presupuesto 20-25%.`
+      : byCost
+      ? `${m.conversions} conversiones a $${m.cpa.toFixed(2)}, dentro de tu meta de $${c.targetCPA}. Subir presupuesto 20%.`
       : `CTR ${m.ctr.toFixed(1)}% con CPC $${m.cpc.toFixed(2)}. Score ${ctx.score.score}/100. Listo para escalar 20%.`,
     impact_value: opportunity,
     impact_type: 'opportunity',
@@ -217,10 +251,11 @@ function detectOverspend(ctx: SignalContext, c: ScoringConfig): Signal[] {
   }]
 }
 
-function detectUnderspend(ctx: SignalContext, _c: ScoringConfig): Signal[] {
+function detectUnderspend(ctx: SignalContext, c: ScoringConfig): Signal[] {
   const m = ctx.metrics
   if (ctx.classification !== 'winner' && ctx.classification !== 'healthy') return []
   if (m.daysCovered === 0) return []
+  if (isProfitabilityUnknown(ctx, c)) return []
 
   const dailySpend = m.spend / m.daysCovered
   // Underspend = ganadora con gasto bajo (oportunidad perdida)
@@ -264,6 +299,8 @@ function detectLandingProblem(ctx: SignalContext, _c: ScoringConfig): Signal[] {
   if (m.clicks < 50) return []
   if (m.conversions > 0) return []
   if (m.ctr < 1.0) return []                            // si el CTR es bajo, el problema es el creativo
+  // Si la campaña no mide conversiones, 0 conversiones no dice nada de la landing.
+  if (!tracksConversions(ctx)) return []
 
   return [{
     type: 'landing_problem',

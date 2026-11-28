@@ -87,6 +87,10 @@ export interface MetricSet {
   cpa: number          // 0 si no hay conversiones
   roas: number         // 0 si no hay revenue
 
+  // Resultados de tráfico (para campañas que no miden conversiones)
+  landingPageViews: number
+  linkClicks: number
+
   // Contexto
   hasRevenue: boolean  // pixel/CAPI tracking detected
   daysCovered: number
@@ -370,6 +374,15 @@ export interface CampaignWithMetrics extends Campaign {
   score: number  // 0-100
   recommendation: CampaignRecommendation
   impact: ImpactAnalysis
+  // Evaluación según el objetivo de la campaña
+  has_data?: boolean                 // tuvo entrega en el periodo consultado
+  objective_label?: string           // "Tráfico", "Ventas", ...
+  measures_conversions?: boolean     // false = un 0 en conversiones no significa nada
+  result_label?: string              // qué se cuenta: "visitas a la página", "compras", ...
+  result_count?: number | null
+  cost_per_result?: number | null
+  result_unit?: string               // "visita", "compra", ...
+  profitability_unknown?: boolean    // hay conversiones pero no hay meta de costo definida
 }
 
 export interface DashboardSummary {

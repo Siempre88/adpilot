@@ -474,6 +474,17 @@ npm run lint         # ESLint
   Para leer varias cuentas a la vez hay que cambiar las politicas, no el codigo.
 - **Aplicar en**: Cualquier tabla nueva con datos por campaña (agregarle la politica).
 
+### 2026-11-28: El motor juzga cada campaña contra su objetivo y con datos minimos
+- **Error**: Una campaña de Trafico con $3 y 1 hora de vida recibia "Revisar landing: 51 clics
+  sin conversiones". Otra con CPA de $60 salia "Ganadora" porque se clasificaba por CTR.
+- **Fix**: `objective.ts` (`measuresConversions`, `campaignResult`), `hasEnoughData()` y
+  `profitabilityUnknown()` en `classify.ts`. Sin datos suficientes no hay señales (WAIT).
+  Zombie/landing solo aplican si la campaña mide conversiones. Sin meta de costo del usuario
+  (`account_goals`, por cuenta) no se afirma "ganadora", "CPA alto" ni "escalar".
+- **Regla**: un 0 en conversiones solo es evidencia si la campaña mide conversiones; y
+  `targetCPA` generico nunca se presenta al usuario como si fuera su meta.
+- **Aplicar en**: Toda señal o regla nueva del motor de scoring.
+
 ---
 
 *V5: La fabrica construye, lanza, opera y APRENDE. El usuario habla, tu construyes Y operas.*

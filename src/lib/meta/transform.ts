@@ -67,6 +67,31 @@ export function extractConversions(actions: MetaInsightAction[] | undefined): nu
   return total
 }
 
+// Qué evento se está contando como "conversión" en esta fila.
+// Se guarda para poder decirle al usuario qué significa el número.
+const CONVERSION_EVENT_NAMES = ['purchase', 'lead', 'complete_registration', 'messaging'] as const
+
+export function conversionEvent(actions: MetaInsightAction[] | undefined): string | null {
+  if (!actions) return null
+  const present: string[] = []
+  CONVERSION_FAMILIES.forEach((family, i) => {
+    if (firstVariantValue(actions, family) > 0) present.push(CONVERSION_EVENT_NAMES[i])
+  })
+  if (present.length === 0) return null
+  return present.length === 1 ? present[0] : 'mixed'
+}
+
+// Resultados de campañas de Tráfico. No son conversiones: son la meta de la campaña.
+export function extractLandingPageViews(actions: MetaInsightAction[] | undefined): number {
+  if (!actions) return 0
+  return firstVariantValue(actions, ['landing_page_view', 'omni_landing_page_view'])
+}
+
+export function extractLinkClicks(actions: MetaInsightAction[] | undefined): number {
+  if (!actions) return 0
+  return firstVariantValue(actions, ['link_click'])
+}
+
 export function extractRevenue(actionValues: MetaInsightAction[] | undefined): number {
   if (!actionValues) return 0
   return firstVariantValue(actionValues, REVENUE_FAMILY)

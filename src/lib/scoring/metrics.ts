@@ -2,7 +2,7 @@
 // Normaliza datos crudos (Meta o Supabase) → MetricSet limpio.
 // Función pura. Sin red. Sin nulls. División por cero protegida.
 
-import { extractConversions, extractRevenue, parseNum } from '@/lib/meta/transform'
+import { extractConversions, extractRevenue, parseNum, extractLandingPageViews, extractLinkClicks } from '@/lib/meta/transform'
 import type { MetaInsight } from '@/lib/meta/types'
 import { DEFAULT_CONFIG } from './config'
 import type { MetricSet } from './types'
@@ -31,6 +31,8 @@ export function metricsFromMetaInsight(
   const revenue = extractRevenue(insight.action_values)
 
   return finalize({
+    landingPageViews: extractLandingPageViews(insight.actions),
+    linkClicks: extractLinkClicks(insight.actions),
     spend,
     impressions,
     clicks,
@@ -59,6 +61,8 @@ export interface DailyInsightRow {
   cpm?: number | string
   conversions?: number | string
   conversion_value?: number | string
+  landing_page_views?: number | string
+  link_clicks?: number | string
 }
 
 export function metricsFromDailyRows(rows: DailyInsightRow[]): MetricSet {
@@ -70,6 +74,8 @@ export function metricsFromDailyRows(rows: DailyInsightRow[]): MetricSet {
   let reach = 0
   let conversions = 0
   let revenue = 0
+  let landingPageViews = 0
+  let linkClicks = 0
   let freqSum = 0
   let freqCount = 0
 
@@ -80,6 +86,8 @@ export function metricsFromDailyRows(rows: DailyInsightRow[]): MetricSet {
     reach += Number(r.reach) || 0
     conversions += Number(r.conversions) || 0
     revenue += Number(r.conversion_value) || 0
+    landingPageViews += Number(r.landing_page_views) || 0
+    linkClicks += Number(r.link_clicks) || 0
     const f = Number(r.frequency) || 0
     if (f > 0) {
       freqSum += f
@@ -104,6 +112,8 @@ export function metricsFromDailyRows(rows: DailyInsightRow[]): MetricSet {
     cpm,
     conversions,
     revenue,
+    landingPageViews,
+    linkClicks,
     daysCovered: rows.length,
   })
 }
@@ -121,6 +131,8 @@ interface RawInputs {
   cpm: number
   conversions: number
   revenue: number
+  landingPageViews: number
+  linkClicks: number
   daysCovered: number
 }
 
@@ -141,6 +153,8 @@ function finalize(m: RawInputs): MetricSet {
     revenue: r2(m.revenue),
     cpa,
     roas,
+    landingPageViews: Math.round(m.landingPageViews),
+    linkClicks: Math.round(m.linkClicks),
     hasRevenue: m.revenue > 0,
     daysCovered: m.daysCovered,
     isNew: m.spend < DEFAULT_CONFIG.newCampaignMaxSpend,
@@ -161,6 +175,8 @@ export function emptyMetricSet(daysCovered: number): MetricSet {
     revenue: 0,
     cpa: 0,
     roas: 0,
+    landingPageViews: 0,
+    linkClicks: 0,
     hasRevenue: false,
     daysCovered,
     isNew: true,

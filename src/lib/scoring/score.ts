@@ -5,9 +5,15 @@
 
 import type { CampaignClassification, MetricSet, ScoreResult, RecommendationConfidence } from './types'
 
+export interface ScoreOptions {
+  /** Hay conversiones pero no se sabe si son rentables: la nota no puede ser de "ganadora". */
+  profitabilityUnknown?: boolean
+}
+
 export function calculateScore(
   m: MetricSet,
-  classification: CampaignClassification
+  classification: CampaignClassification,
+  opts: ScoreOptions = {}
 ): ScoreResult {
   if (classification === 'no_data') {
     return { score: 0, confidence: 'low' }
@@ -52,6 +58,8 @@ export function calculateScore(
   // Cap by classification
   if (classification === 'loser') total = Math.min(total, 25)
   if (classification === 'learning' || classification === 'new') total = Math.min(total, 50)
+  // Sin saber cuánto vale una conversión, la nota no puede pasar a zona verde (70+).
+  if (opts.profitabilityUnknown) total = Math.min(total, 69)
 
   return {
     score: Math.max(0, Math.min(100, total)),

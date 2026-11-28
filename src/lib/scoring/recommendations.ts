@@ -1,6 +1,9 @@
 // AdPilot — Scoring: Signal[] → Recommendation, plus UI helpers.
 // Rule-first: cada Recommendation deriva de Signals determinísticas.
 
+import { DEFAULT_CONFIG, type ScoringConfig } from './config'
+import { profitabilityUnknown } from './classify'
+import { campaignResult, measuresConversions, objectiveLabel, type ObjectiveKind } from './objective'
 import {
   r2,
   type ActionPlanStep,
@@ -66,23 +69,36 @@ const SEVERITY_RANK: Record<AlertSeverity, number> = {
 
 // ─── Public: Signal[] → Recommendation (Día 3 shape) ───
 
+export interface RecommendationContext {
+  objective?: ObjectiveKind
+  config?: ScoringConfig
+  conversionEvent?: string | null
+}
+
 export function recommendationFromSignals(
   signals: Signal[],
   classification: CampaignClassification,
   metrics: MetricSet,
-  score: ScoreResult
+  score: ScoreResult,
+  context: RecommendationContext = {}
 ): Recommendation {
   if (signals.length === 0) {
-    return defaultRecommendation(classification, metrics, score)
+    return defaultRecommendation(classification, metrics, score, context)
   }
 
   const winner = pickPrimarySignal(signals)
   const action = SIGNAL_TO_ACTION[winner.type]
   const sourceTypes = signals.map(s => s.type)
 
+  // Si hay conversiones pero no hay meta de costo, se dice siempre cuánto
+  // cuesta cada una: es el dato que decide si la campaña gana o pierde.
+  const costNote = profitabilityUnknown(metrics, context.config ?? DEFAULT_CONFIG, context.objective ?? 'unknown')
+    ? ` Hoy cada conversión cuesta $${metrics.cpa.toFixed(2)}; define tu costo máximo en Configuración para saber si es rentable.`
+    : ''
+
   return {
     action,
-    reason: winner.explanation,
+    reason: winner.explanation + costNote,
     expectedImpact: {
       type: winner.impact_type,
       value: winner.impact_value,
@@ -142,8 +158,12 @@ function pickPrimarySignal(signals: Signal[]): Signal {
 function defaultRecommendation(
   classification: CampaignClassification,
   metrics: MetricSet,
-  score: ScoreResult
+  score: ScoreResult,
+  context: RecommendationContext = {}
 ): Recommendation {
+  const objective = context.objective ?? 'unknown'
+  const config = context.config ?? DEFAULT_CONFIG
+
   if (classification === 'no_data') {
     return {
       action: 'WAIT',
@@ -155,15 +175,47 @@ function defaultRecommendation(
     }
   }
   if (classification === 'learning' || classification === 'new') {
+    const days = metrics.daysCovered
     return {
       action: 'WAIT',
-      reason: `Solo $${metrics.spend.toFixed(2)} gastados. Falta señal para decidir.`,
+      reason: `Aún sin datos suficientes: $${metrics.spend.toFixed(2)} gastados en ${days} ${days === 1 ? 'día' : 'días'}. Todavía no se recomienda ninguna acción.`,
       expectedImpact: { type: 'opportunity', value: 0, description: 'Esperar datos' },
       urgency: 'no_rush',
       confidence: 'low',
       source_signals: [],
     }
   }
+
+  // Campaña que no mide conversiones: se informa su resultado real y se
+  // aclara que no se está evaluando la página de destino.
+  if (!measuresConversions(objective, metrics)) {
+    const result = campaignResult(objective, metrics, context.conversionEvent)
+    const resultText =
+      result.count != null && result.count > 0 && result.cost != null
+        ? `${result.count} ${result.label} a $${result.cost.toFixed(2)} cada una`
+        : `CTR ${metrics.ctr.toFixed(2)}% con CPC $${metrics.cpc.toFixed(2)}`
+    return {
+      action: 'MONITOR',
+      reason: `Campaña de ${objectiveLabel(objective)}: ${resultText}. Esta campaña no mide conversiones, así que no se evalúan registros ni ventas.`,
+      expectedImpact: { type: 'opportunity', value: 0, description: 'Sin cambio proyectado' },
+      urgency: 'no_rush',
+      confidence: score.confidence,
+      source_signals: [],
+    }
+  }
+
+  // Hay conversiones pero no se sabe si son rentables.
+  if (profitabilityUnknown(metrics, config, objective)) {
+    return {
+      action: 'MONITOR',
+      reason: `${metrics.conversions} conversiones a $${metrics.cpa.toFixed(2)} cada una. Define en Configuración tu costo máximo por conversión para saber si esta campaña es rentable.`,
+      expectedImpact: { type: 'opportunity', value: 0, description: 'Falta tu meta de costo' },
+      urgency: 'no_rush',
+      confidence: score.confidence,
+      source_signals: [],
+    }
+  }
+
   return {
     action: 'MONITOR',
     reason: `Score ${score.score}/100. Métricas estables. Mantener y revisar en 2-3 días.`,
