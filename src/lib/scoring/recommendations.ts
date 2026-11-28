@@ -1,7 +1,7 @@
 // AdPilot — Scoring: Signal[] → Recommendation, plus UI helpers.
 // Rule-first: cada Recommendation deriva de Signals determinísticas.
 
-import { DEFAULT_CONFIG, type ScoringConfig } from './config'
+import { DEFAULT_CONFIG, money, type ScoringConfig } from './config'
 import { profitabilityUnknown } from './classify'
 import { campaignResult, measuresConversions, objectiveLabel, type ObjectiveKind } from './objective'
 import {
@@ -92,13 +92,14 @@ export function recommendationFromSignals(
 
   // Si hay conversiones pero no hay meta de costo, se dice siempre cuánto
   // cuesta cada una: es el dato que decide si la campaña gana o pierde.
-  const costNote = profitabilityUnknown(metrics, context.config ?? DEFAULT_CONFIG, context.objective ?? 'unknown')
-    ? ` Hoy cada conversión cuesta $${metrics.cpa.toFixed(2)}; define tu costo máximo en Configuración para saber si es rentable.`
+  const config = context.config ?? DEFAULT_CONFIG
+  const costNote = profitabilityUnknown(metrics, config, context.objective ?? 'unknown')
+    ? ` Hoy cada conversión cuesta ${money(config, metrics.cpa)}; define tu costo máximo en Configuración para saber si es rentable.`
     : ''
 
   return {
     action,
-    reason: winner.explanation + costNote + revenueNote(metrics),
+    reason: winner.explanation + costNote + revenueNote(metrics, config, winner.explanation),
     expectedImpact: {
       type: winner.impact_type,
       value: winner.impact_value,
@@ -150,10 +151,12 @@ export function signalsToAlerts(
 // Cuando la clasificación depende del ROAS, se dice con qué valor se calculó.
 // Ese valor lo envía el píxel: si está en otra moneda o mal configurado, el
 // ROAS es falso, y el usuario solo puede notarlo si ve el número.
-function revenueNote(m: MetricSet): string {
+function revenueNote(m: MetricSet, config: ScoringConfig, alreadySaid = ''): string {
   if (!m.hasRevenue || m.conversions === 0) return ''
-  const perConversion = m.revenue / m.conversions
-  return ` Según tu píxel: ROAS ${m.roas.toFixed(1)}x, con un valor de ${perConversion.toFixed(2)} por conversión.`
+  const perConversion = money(config, m.revenue / m.conversions)
+  // Si la frase principal ya cita el ROAS, solo se agrega de dónde sale.
+  if (alreadySaid.includes('ROAS')) return ` Valor por conversión según tu píxel: ${perConversion}.`
+  return ` Según tu píxel: ROAS ${m.roas.toFixed(1)}x, con un valor de ${perConversion} por conversión.`
 }
 
 function pickPrimarySignal(signals: Signal[]): Signal {
@@ -176,7 +179,7 @@ function defaultRecommendation(
   if (classification === 'no_data') {
     return {
       action: 'WAIT',
-      reason: 'Sin datos todavía. Dejar correr al menos $10-15 antes de evaluar.',
+      reason: `Sin datos todavía. Dejar correr al menos ${money(config, config.minSpendForDecision, 0)} antes de evaluar.`,
       expectedImpact: { type: 'opportunity', value: 0, description: 'Sin impacto estimable' },
       urgency: 'no_rush',
       confidence: 'low',
@@ -187,7 +190,7 @@ function defaultRecommendation(
     const days = metrics.daysCovered
     return {
       action: 'WAIT',
-      reason: `Aún sin datos suficientes: $${metrics.spend.toFixed(2)} gastados en ${days} ${days === 1 ? 'día' : 'días'}. Todavía no se recomienda ninguna acción.`,
+      reason: `Aún sin datos suficientes: ${money(config, metrics.spend)} gastados en ${days} ${days === 1 ? 'día' : 'días'}. Todavía no se recomienda ninguna acción.`,
       expectedImpact: { type: 'opportunity', value: 0, description: 'Esperar datos' },
       urgency: 'no_rush',
       confidence: 'low',
@@ -201,8 +204,8 @@ function defaultRecommendation(
     const result = campaignResult(objective, metrics, context.conversionEvent)
     const resultText =
       result.count != null && result.count > 0 && result.cost != null
-        ? `${result.count} ${result.label} a $${result.cost.toFixed(2)} cada una`
-        : `CTR ${metrics.ctr.toFixed(2)}% con CPC $${metrics.cpc.toFixed(2)}`
+        ? `${result.count} ${result.label} a ${money(config, result.cost)} cada una`
+        : `CTR ${metrics.ctr.toFixed(2)}% con CPC ${money(config, metrics.cpc)}`
     return {
       action: 'MONITOR',
       reason: `Campaña de ${objectiveLabel(objective)}: ${resultText}. Esta campaña no mide conversiones, así que no se evalúan registros ni ventas.`,
@@ -217,7 +220,7 @@ function defaultRecommendation(
   if (profitabilityUnknown(metrics, config, objective)) {
     return {
       action: 'MONITOR',
-      reason: `${metrics.conversions} conversiones a $${metrics.cpa.toFixed(2)} cada una. Define en Configuración tu costo máximo por conversión para saber si esta campaña es rentable.`,
+      reason: `${metrics.conversions} conversiones a ${money(config, metrics.cpa)} cada una. Define en Configuración tu costo máximo por conversión para saber si esta campaña es rentable.`,
       expectedImpact: { type: 'opportunity', value: 0, description: 'Falta tu meta de costo' },
       urgency: 'no_rush',
       confidence: score.confidence,
@@ -227,7 +230,7 @@ function defaultRecommendation(
 
   return {
     action: 'MONITOR',
-    reason: `Score ${score.score}/100. Métricas estables. Mantener y revisar en 2-3 días.` + revenueNote(metrics),
+    reason: `Score ${score.score}/100. Métricas estables. Mantener y revisar en 2-3 días.` + revenueNote(metrics, config),
     expectedImpact: { type: 'opportunity', value: 0, description: 'Sin cambio proyectado' },
     urgency: 'no_rush',
     confidence: score.confidence,

@@ -104,7 +104,7 @@ function WindowRow({ w, hasRevenue }: { w: WindowSnapshot; hasRevenue: boolean }
       <td className={cn('px-3 py-2 text-right', isEmpty ? 'text-white/25' : 'text-white/75')}>{formatCurrency(w.spend)}</td>
       <td className={cn('px-3 py-2 text-right', isEmpty ? 'text-white/25' : 'text-white/75')}>{formatPercent(w.ctr)}</td>
       <td className={cn('px-3 py-2 text-right', isEmpty ? 'text-white/25' : 'text-white/75')}>
-        {hasRevenue ? `${w.roas.toFixed(2)}x` : `$${w.cpc.toFixed(2)}`}
+        {hasRevenue ? `${w.roas.toFixed(2)}x` : formatCurrency(w.cpc)}
       </td>
       <td className={cn('px-3 py-2 text-right', isEmpty ? 'text-white/25' : 'text-white/75')}>{w.conversions}</td>
     </tr>

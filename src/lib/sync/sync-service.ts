@@ -38,6 +38,8 @@ import { recommendationFromSignals } from '@/lib/scoring/recommendations'
 import { calculateScore } from '@/lib/scoring/score'
 import { detectSignals } from '@/lib/scoring/signals'
 import { getUserScoringConfig } from '@/lib/scoring/user-config'
+import { withCurrency } from '@/lib/scoring/config'
+import { getAccountCurrency } from '@/lib/account-currency'
 
 type Db = SupabaseClient
 
@@ -252,7 +254,10 @@ async function runMetricsEngine(
 
   // Metas de ESTA cuenta (costo máximo por conversión / ROAS). Si no hay, el
   // motor lo sabe (hasUserTargetCPA = false) y no afirma rentabilidad.
-  const config = await getUserScoringConfig(db, userId, accountId)
+  // ...y en la moneda de la cuenta: los umbrales de dinero del motor están en
+  // dólares y se escalan (una cuenta en quetzales no se juzga con vara de USD).
+  const currency = await getAccountCurrency(db, accountId)
+  const config = withCurrency(await getUserScoringConfig(db, userId, accountId), currency)
 
   // Campañas de esta cuenta (todas: para invalidar; activas: para puntuar).
   const { data: accountCampaigns } = await db
@@ -294,7 +299,10 @@ async function runMetricsEngine(
     const metrics = metricsFromDailyRows(rows as DailyInsightRow[])
     const classification = classifyCampaign(metrics, config, objective)
     const unknownProfit = profitabilityUnknown(metrics, config, objective)
-    const score = calculateScore(metrics, classification, { profitabilityUnknown: unknownProfit })
+    const score = calculateScore(metrics, classification, {
+      profitabilityUnknown: unknownProfit,
+      moneyScale: config.moneyScale,
+    })
     const signals = detectSignals({ metrics, classification, score, config, objective })
     const rec = recommendationFromSignals(signals, classification, metrics, score, {
       objective,
@@ -315,6 +323,7 @@ async function runMetricsEngine(
         classification,
         metrics_snapshot: {
           ...metrics,
+          currency: config.currency,
           objectiveKind: objective,
           conversionEvent: event,
           result,

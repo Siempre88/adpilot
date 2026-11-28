@@ -506,6 +506,18 @@ npm run lint         # ESLint
   como expirada (`MetaAuthError`).
 - **Aplicar en**: Cualquier tarea sin sesion (cron, webhooks) y toda llamada nueva a Graph API.
 
+### 2026-11-28: Los montos de Meta vienen en la moneda de la cuenta, no en dolares
+- **Error**: Toda la app asumia USD. Una cuenta en quetzales mostraba "$363.56" (eran
+  Q363.56, unos US$47) y el motor aplicaba umbrales en dolares a montos en quetzales:
+  decidia con Q10 de gasto (US$1.30) y juzgaba el CPC con la vara equivocada.
+- **Fix**: `lib/currency.ts` (`formatAmount`, `moneyScale`). El sync guarda la moneda real en
+  `ad_accounts`. Motor: `withCurrency(config, currency)` escala los umbrales de dinero;
+  `money(config, n)` para los textos. Servidor: `getActiveCurrency()` y la moneda se pasa
+  explicita. Navegador: `formatCurrency()` usa la moneda de la cuenta activa (la fija el layout).
+- **Reglas**: nunca escribir `$` a mano junto a un monto; todo literal de dinero nuevo en el
+  motor se multiplica por `config.moneyScale`; la meta de costo del usuario NO se escala.
+- **Aplicar en**: Cualquier pantalla, texto o regla que toque dinero.
+
 ---
 
 *V5: La fabrica construye, lanza, opera y APRENDE. El usuario habla, tu construyes Y operas.*

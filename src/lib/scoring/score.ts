@@ -8,6 +8,8 @@ import type { CampaignClassification, MetricSet, ScoreResult, RecommendationConf
 export interface ScoreOptions {
   /** Hay conversiones pero no se sabe si son rentables: la nota no puede ser de "ganadora". */
   profitabilityUnknown?: boolean
+  /** Unidades de la moneda de la cuenta por 1 USD. Los umbrales de la nota están en dólares. */
+  moneyScale?: number
 }
 
 export function calculateScore(
@@ -22,20 +24,26 @@ export function calculateScore(
   // CTR (0-30)
   const ctrScore = Math.min(30, (m.ctr / 3) * 30)
 
+  // Los umbrales de dinero están escritos en dólares: se comparan montos
+  // llevados a esa escala (el ROAS y el CTR no dependen de la moneda).
+  const scale = opts.moneyScale && opts.moneyScale > 0 ? opts.moneyScale : 1
+  const cpcUsd = m.cpc / scale
+  const spendUsd = m.spend / scale
+
   // CPC efficiency (0-20)
   const cpcScore =
-    m.cpc <= 0.01 ? 20 :
-    m.cpc <= 0.05 ? 18 :
-    m.cpc <= 0.50 ? 15 :
-    m.cpc <= 1.50 ? 10 :
-    m.cpc <= 3 ? 5 : 0
+    cpcUsd <= 0.01 ? 20 :
+    cpcUsd <= 0.05 ? 18 :
+    cpcUsd <= 0.50 ? 15 :
+    cpcUsd <= 1.50 ? 10 :
+    cpcUsd <= 3 ? 5 : 0
 
   // Spend efficiency (0-15)
   let spendScore = 0
   if (m.hasRevenue && m.roas > 0) {
     spendScore = Math.min(15, (m.roas / 3) * 15)
   } else if (m.conversions > 0 && m.spend > 0) {
-    const convPerDollar = m.conversions / m.spend
+    const convPerDollar = m.conversions / spendUsd
     spendScore = Math.min(15, convPerDollar * 15)
   } else if (m.ctr > 2) {
     spendScore = 10
@@ -63,17 +71,17 @@ export function calculateScore(
 
   return {
     score: Math.max(0, Math.min(100, total)),
-    confidence: scoreConfidence(m),
+    confidence: scoreConfidence(m, spendUsd),
   }
 }
 
 // Confidence basada en volumen de datos.
 // Más spend + impresiones + clicks + conversiones = más confianza en el score.
-function scoreConfidence(m: MetricSet): RecommendationConfidence {
+function scoreConfidence(m: MetricSet, spendUsd: number): RecommendationConfidence {
   let points = 0
-  if (m.spend >= 5) points += 1
-  if (m.spend >= 15) points += 1
-  if (m.spend >= 30) points += 1
+  if (spendUsd >= 5) points += 1
+  if (spendUsd >= 15) points += 1
+  if (spendUsd >= 30) points += 1
   if (m.impressions >= 1000) points += 1
   if (m.impressions >= 5000) points += 1
   if (m.impressions >= 10000) points += 1

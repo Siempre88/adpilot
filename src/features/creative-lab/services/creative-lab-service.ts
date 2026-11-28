@@ -31,6 +31,8 @@ import type {
   UgcScript,
 } from '../types'
 import { insightsCutoffDate } from '@/lib/meta/transform'
+import { formatAmount } from '@/lib/currency'
+import { getActiveCurrency } from '@/lib/account-currency'
 
 const SEV_RANK: Record<SignalSeverity, number> = { critical: 0, high: 1, medium: 2, low: 3 }
 
@@ -182,7 +184,8 @@ export async function buildDiagnosis(userId: string, campaignId: string): Promis
   const { problem, affected_metric, probable_cause, creative_goal } = diagnose(
     primary?.signal_type as SignalType | undefined,
     rec?.action as RecommendationAction | undefined,
-    totals
+    totals,
+    await getActiveCurrency(supabase)
   )
 
   return {
@@ -368,7 +371,8 @@ async function loadTotals(
 function diagnose(
   signal: SignalType | undefined,
   action: RecommendationAction | undefined,
-  totals: Totals
+  totals: Totals,
+  cur: string
 ) {
   switch (signal) {
     case 'creative_fatigue':
@@ -388,7 +392,7 @@ function diagnose(
     case 'high_cpa':
       return {
         problem: 'CPA alto',
-        affected_metric: `CPA $${totals.cpa.toFixed(2)}`,
+        affected_metric: `CPA ${formatAmount(totals.cpa, cur)}`,
         probable_cause: 'El creativo trae tráfico que no convierte — falta calificar al lector o la oferta no es clara.',
         creative_goal: 'Calificar la audiencia desde el hook. Ser explícito sobre para quién es la oferta.',
       }

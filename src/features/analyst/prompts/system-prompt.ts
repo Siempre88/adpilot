@@ -5,6 +5,7 @@
 
 import { ANALYST_SYSTEM_PROMPT } from '@/lib/ai/prompts'
 import type { AccountSnapshot } from '../types'
+import { formatAmount } from '@/lib/currency'
 
 const ANALYST_RULES = `
 INSTRUCCIONES ESPECÍFICAS DEL ANALYST:
@@ -50,8 +51,9 @@ ESTADO DE LA CUENTA AHORA (snapshot inicial, vigente):
 - Campañas activas: ${s.total_active_campaigns}
 - Ganadoras: ${s.winners}  ·  En riesgo: ${s.at_risk}  ·  Perdedoras: ${s.losers}
 - Acciones pendientes: ${s.pending_actions}
-- Pérdida evitable: $${s.avoidable_loss_per_day.toFixed(2)}/día
-- Oportunidad de escala: +$${s.revenue_opportunity_per_day.toFixed(2)}/día
+- Moneda de la cuenta: ${s.currency}. TODOS los montos (gasto, CPC, CPA, ingresos, presupuestos) están en ${s.currency}; nunca los presentes como dólares si la moneda es otra.
+- Pérdida evitable: ${formatAmount(s.avoidable_loss_per_day, s.currency)}/día
+- Oportunidad de escala: +${formatAmount(s.revenue_opportunity_per_day, s.currency)}/día
 - Última sincronización: ${s.last_sync ?? 'desconocida'}
 
 Si te preguntan algo del estado general, puedes citar este snapshot directamente.

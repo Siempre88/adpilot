@@ -2,7 +2,7 @@
 // Una señal = regla determinística sobre un MetricSet.
 // Cada insight termina en acción → cada Signal mapea a una Recommendation.
 
-import { DEFAULT_CONFIG, type ScoringConfig } from './config'
+import { DEFAULT_CONFIG, money, type ScoringConfig } from './config'
 import { profitabilityUnknown } from './classify'
 import { measuresConversions, type ObjectiveKind } from './objective'
 import type {
@@ -53,6 +53,15 @@ export function detectSignals(ctx: SignalContext): Signal[] {
   signals.push(...detectLearningLimited(ctx, config))
   signals.push(...detectLandingProblem(ctx, config))
 
+  // "Aprendizaje limitado" (pocas conversiones por semana) se resuelve dándole
+  // más presupuesto a la campaña. Si además está lista para escalar, ambas
+  // señales piden lo mismo: se deja solo la que dice qué hacer.
+  if (signals.some(s => s.type === 'ready_to_scale')) {
+    for (let i = signals.length - 1; i >= 0; i--) {
+      if (signals[i].type === 'learning_limited') signals.splice(i, 1)
+    }
+  }
+
   // Dedup por tipo (mantener mayor severidad)
   const bySeverity: Record<SignalSeverity, number> = { critical: 0, high: 1, medium: 2, low: 3 }
   const map = new Map<Signal['type'], Signal>()
@@ -93,7 +102,7 @@ function detectZombie(ctx: SignalContext, c: ScoringConfig): Signal[] {
       type: 'zombie_campaign',
       severity: 'critical',
       confidence: ctx.score.confidence,
-      explanation: `$${m.spend.toFixed(2)} gastados sin ninguna conversión. Detener sangrado y revisar oferta antes de relanzar.`,
+      explanation: `${money(c, m.spend)} gastados sin ninguna conversión. Detener sangrado y revisar oferta antes de relanzar.`,
       impact_value: r2(dailySpend),
       impact_type: 'loss_prevention',
       triggered_metrics: { spend: m.spend, conversions: 0, days: m.daysCovered },
@@ -104,7 +113,7 @@ function detectZombie(ctx: SignalContext, c: ScoringConfig): Signal[] {
       type: 'zombie_campaign',
       severity: 'high',
       confidence: ctx.score.confidence,
-      explanation: `$${m.spend.toFixed(2)} gastados con cero conversiones. Pausar y revisar.`,
+      explanation: `${money(c, m.spend)} gastados con cero conversiones. Pausar y revisar.`,
       impact_value: r2(dailySpend),
       impact_type: 'loss_prevention',
       triggered_metrics: { spend: m.spend, conversions: 0 },
@@ -167,7 +176,7 @@ function detectHighCpa(ctx: SignalContext, c: ScoringConfig): Signal[] {
     type: 'high_cpa',
     severity,
     confidence: ctx.score.confidence,
-    explanation: `CPA $${m.cpa.toFixed(2)} contra target $${c.targetCPA}. Cada conversión cuesta de más. Revisar segmentación.`,
+    explanation: `CPA ${money(c, m.cpa)} contra target ${money(c, c.targetCPA)}. Cada conversión cuesta de más. Revisar segmentación.`,
     impact_value: r2(dailyExcess),
     impact_type: 'opportunity',
     triggered_metrics: { cpa: m.cpa, target_cpa: c.targetCPA, conversions: m.conversions },
@@ -188,7 +197,7 @@ function detectReadyToScale(ctx: SignalContext, c: ScoringConfig): Signal[] {
     ? m.roas >= c.scaleMinROAS
     : byCost
       ? m.conversions > 0 && m.cpa <= c.targetCPA
-      : m.ctr >= 1.5 && m.cpc < 0.5
+      : m.ctr >= 1.5 && m.cpc < 0.5 * c.moneyScale
   if (!conditionMet) return []
 
   const dailySpend = m.daysCovered > 0 ? m.spend / m.daysCovered : 0
@@ -203,8 +212,8 @@ function detectReadyToScale(ctx: SignalContext, c: ScoringConfig): Signal[] {
     explanation: m.hasRevenue
       ? `ROAS ${m.roas.toFixed(1)}x con score ${ctx.score.score}/100. Subir presupuesto 20-25%.`
       : byCost
-      ? `${m.conversions} conversiones a $${m.cpa.toFixed(2)}, dentro de tu meta de $${c.targetCPA}. Subir presupuesto 20%.`
-      : `CTR ${m.ctr.toFixed(1)}% con CPC $${m.cpc.toFixed(2)}. Score ${ctx.score.score}/100. Listo para escalar 20%.`,
+      ? `${m.conversions} conversiones a ${money(c, m.cpa)}, dentro de tu meta de ${money(c, c.targetCPA)}. Subir presupuesto 20%.`
+      : `CTR ${m.ctr.toFixed(1)}% con CPC ${money(c, m.cpc)}. Score ${ctx.score.score}/100. Listo para escalar 20%.`,
     impact_value: opportunity,
     impact_type: 'opportunity',
     triggered_metrics: { score: ctx.score.score, roas: m.roas, ctr: m.ctr, cpc: m.cpc },
@@ -238,13 +247,13 @@ function detectOverspend(ctx: SignalContext, c: ScoringConfig): Signal[] {
 
   const dailySpend = m.spend / m.daysCovered
   // Solo dispara si el daily spend es notablemente alto comparado a target
-  if (dailySpend < 10) return []
+  if (dailySpend < 10 * c.moneyScale) return []
 
   return [{
     type: 'overspend',
     severity: 'medium',
     confidence: ctx.score.confidence,
-    explanation: `$${dailySpend.toFixed(2)}/día en una campaña ${ctx.classification}. Reducir presupuesto mientras se diagnostica.`,
+    explanation: `${money(c, dailySpend)}/día en una campaña ${ctx.classification}. Reducir presupuesto mientras se diagnostica.`,
     impact_value: r2(dailySpend * 0.5),
     impact_type: 'loss_prevention',
     triggered_metrics: { daily_spend: dailySpend, classification: ctx.classification },
@@ -259,24 +268,24 @@ function detectUnderspend(ctx: SignalContext, c: ScoringConfig): Signal[] {
 
   const dailySpend = m.spend / m.daysCovered
   // Underspend = ganadora con gasto bajo (oportunidad perdida)
-  if (dailySpend >= 5) return []
-  if (m.spend < 10) return []  // insuficiente para confiar
+  if (dailySpend >= 5 * c.moneyScale) return []
+  if (m.spend < 10 * c.moneyScale) return []  // insuficiente para confiar
 
   return [{
     type: 'underspend',
     severity: 'low',
     confidence: ctx.score.confidence,
-    explanation: `Solo $${dailySpend.toFixed(2)}/día en una campaña ganadora. Subir presupuesto para capturar más alcance.`,
+    explanation: `Solo ${money(c, dailySpend)}/día en una campaña ganadora. Subir presupuesto para capturar más alcance.`,
     impact_value: r2(dailySpend * 0.5),
     impact_type: 'opportunity',
     triggered_metrics: { daily_spend: dailySpend, classification: ctx.classification },
   }]
 }
 
-function detectLearningLimited(ctx: SignalContext, _c: ScoringConfig): Signal[] {
+function detectLearningLimited(ctx: SignalContext, c: ScoringConfig): Signal[] {
   const m = ctx.metrics
   // Learning limited = pocos eventos de optimización
-  if (m.spend < 30) return []
+  if (m.spend < 30 * c.moneyScale) return []
   if (m.conversions >= 10) return []
   if (m.conversions === 0) return []                    // covered by zombie
   if (m.daysCovered < 3) return []                       // todavía es pronto
@@ -285,7 +294,7 @@ function detectLearningLimited(ctx: SignalContext, _c: ScoringConfig): Signal[] 
     type: 'learning_limited',
     severity: 'medium',
     confidence: ctx.score.confidence,
-    explanation: `${m.conversions} conversiones en ${m.daysCovered} días con $${m.spend.toFixed(2)} gastados. Meta no tiene suficiente señal — ampliar audiencia o consolidar ad sets.`,
+    explanation: `${m.conversions} conversiones en ${m.daysCovered} días con ${money(c, m.spend)} gastados. Meta no tiene suficiente señal — ampliar audiencia o consolidar ad sets.`,
     impact_value: 0,
     impact_type: 'opportunity',
     triggered_metrics: { conversions: m.conversions, spend: m.spend, days: m.daysCovered },

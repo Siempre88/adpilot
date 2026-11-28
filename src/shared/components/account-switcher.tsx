@@ -10,6 +10,7 @@ export interface ConnectedAccount {
   account_name: string
   token_status: string
   expires_at: string | null
+  currency?: string
   is_active: boolean
 }
 
@@ -20,6 +21,8 @@ export const ACCOUNT_CHANGED_EVENT = 'adpilot:account-changed'
 export interface AccountChangedDetail {
   /** true = sincronizar ya (cuenta recién conectada o token nuevo). */
   sync?: boolean
+  /** Moneda de la cuenta que queda activa, si ya se conoce. */
+  currency?: string
 }
 
 export function notifyAccountChanged(detail: AccountChangedDetail = {}) {
@@ -71,7 +74,7 @@ export function AccountSwitcher() {
       })
       const data = await res.json()
       if (res.ok && data.ok) {
-        notifyAccountChanged()
+        notifyAccountChanged({ currency: data.currency })
         return
       }
       setError(data.message || 'No se pudo cambiar de cuenta')
@@ -118,6 +121,7 @@ export function AccountSwitcher() {
           {accounts.map(a => (
             <option key={a.account_id} value={a.account_id} className="bg-zinc-900 text-zinc-200">
               {a.account_name}
+              {a.currency ? ` · ${a.currency}` : ''}
               {a.token_status !== 'active' ? ' (token vencido)' : ''}
             </option>
           ))}

@@ -5,6 +5,8 @@
 import { createClient } from '@/lib/db/supabase/server'
 import { type DailyInsightRow, metricsFromDailyRows } from '@/lib/scoring/metrics'
 import { insightsCutoffDate } from '@/lib/meta/transform'
+import { formatAmount } from '@/lib/currency'
+import { getActiveCurrency } from '@/lib/account-currency'
 
 export type SimulationAction = 'SCALE_UP' | 'PAUSE' | 'REDUCE_BUDGET'
 
@@ -26,6 +28,7 @@ export async function simulateScaling(
   opts: { campaignId?: string; campaignName?: string; action: SimulationAction; pct?: number }
 ): Promise<SimulationResult | { error: string }> {
   const supabase = await createClient()
+  const cur = await getActiveCurrency(supabase)
 
   // Resolve target
   let campaignId: string | null = opts.campaignId ?? null
@@ -109,16 +112,16 @@ export async function simulateScaling(
   if (action === 'PAUSE') {
     impactValue = r2(dailySpend)
     impactType = 'loss_prevention'
-    description = `Ahorras $${impactValue.toFixed(2)}/día (~$${(impactValue * 30).toFixed(0)}/mes). Cero spend, cero conversiones.`
+    description = `Ahorras ${formatAmount(impactValue, cur)}/día (~${formatAmount(impactValue * 30, cur, 0)}/mes). Cero spend, cero conversiones.`
   } else if (action === 'SCALE_UP') {
     impactValue = r2(dailySpend * (pct / 100))
     impactType = 'opportunity'
     const extraConv = projConv - dailyConv
-    description = `+$${impactValue.toFixed(2)}/día de spend adicional. Si la eficiencia se mantiene: +${extraConv.toFixed(1)} conv/día.`
+    description = `+${formatAmount(impactValue, cur)}/día de spend adicional. Si la eficiencia se mantiene: +${extraConv.toFixed(1)} conv/día.`
   } else if (action === 'REDUCE_BUDGET') {
     impactValue = r2(dailySpend * Math.abs(pct / 100))
     impactType = 'loss_prevention'
-    description = `Ahorras $${impactValue.toFixed(2)}/día. Conversiones bajan proporcionalmente — usa solo si la campaña está perdiendo.`
+    description = `Ahorras ${formatAmount(impactValue, cur)}/día. Conversiones bajan proporcionalmente — usa solo si la campaña está perdiendo.`
   }
 
   return {

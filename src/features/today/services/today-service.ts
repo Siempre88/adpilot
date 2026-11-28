@@ -22,6 +22,8 @@ import type {
   WinnerCard,
 } from '../types'
 import { insightsCutoffDate } from '@/lib/meta/transform'
+import { formatAmount } from '@/lib/currency'
+import { getActiveCurrency } from '@/lib/account-currency'
 
 const URGENCY_ORDER: Record<RecommendationUrgency, number> = {
   now: 0,
@@ -43,6 +45,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100
 
 export async function getTodayData(userId: string): Promise<TodayResponse> {
   const supabase = await createClient()
+  const cur = await getActiveCurrency(supabase) // moneda de la cuenta activa
 
   // 1. Empty state: ¿hay conexión Meta?
   const { data: connection } = await supabase
@@ -138,7 +141,7 @@ export async function getTodayData(userId: string): Promise<TodayResponse> {
       roas: totals.roas,
       cpa: totals.cpa,
       ctr: totals.ctr,
-      reason: winnerReason(score.classification as CampaignClassification, totals),
+      reason: winnerReason(score.classification as CampaignClassification, totals, cur),
     })
   }
   winners.sort((a, b) => {
@@ -193,7 +196,7 @@ export async function getTodayData(userId: string): Promise<TodayResponse> {
         reason: r.reason,
         impact_value: Number(r.impact_value || 0),
         impact_type: (r.impact_type as 'opportunity' | 'loss_prevention') ?? 'opportunity',
-        impact_description: impactDescription(r.impact_type as 'opportunity' | 'loss_prevention', Number(r.impact_value || 0)),
+        impact_description: impactDescription(r.impact_type as 'opportunity' | 'loss_prevention', Number(r.impact_value || 0), cur),
         urgency: urgencyFromAction(r.action as RecommendationAction, signalsByCampaign.get(r.campaign_id)?.[0]?.severity as SignalSeverity | undefined),
         confidence: (r.confidence as 'low' | 'medium' | 'high') ?? 'low',
       }
@@ -235,7 +238,7 @@ export async function getTodayData(userId: string): Promise<TodayResponse> {
   }
 
   // ─── AI Summary (rule-based template, voz brutal) ───
-  const ai_summary = buildAiSummary({ actions, winners, risks, header })
+  const ai_summary = buildAiSummary({ actions, winners, risks, header, cur })
 
   const data: TodayData = {
     state: 'loaded',
@@ -328,12 +331,12 @@ function urgencyFromAction(action: RecommendationAction, severity?: SignalSeveri
   return 'this_week'
 }
 
-function impactDescription(type: 'opportunity' | 'loss_prevention', value: number): string {
+function impactDescription(type: 'opportunity' | 'loss_prevention', value: number, cur: string): string {
   if (value <= 0) return 'Sin impacto estimable'
   const monthly = r2(value * 30)
   return type === 'loss_prevention'
-    ? `Ahorras $${value.toFixed(2)}/día (~$${monthly.toFixed(0)}/mes)`
-    : `+$${value.toFixed(2)}/día (~$${monthly.toFixed(0)}/mes)`
+    ? `Ahorras ${formatAmount(value, cur)}/día (~${formatAmount(monthly, cur, 0)}/mes)`
+    : `+${formatAmount(value, cur)}/día (~${formatAmount(monthly, cur, 0)}/mes)`
 }
 
 function shortFromRec(action: RecommendationAction, reason: string): string {
@@ -350,8 +353,8 @@ function shortFromRec(action: RecommendationAction, reason: string): string {
   return `${verb}. ${shortReason}`
 }
 
-function winnerReason(classification: CampaignClassification, t: InsightTotals): string {
-  if (t.roas >= 3 && t.revenue > 0) return `ROAS ${t.roas.toFixed(1)}x con $${t.spend.toFixed(0)} invertidos.`
+function winnerReason(classification: CampaignClassification, t: InsightTotals, cur: string): string {
+  if (t.roas >= 3 && t.revenue > 0) return `ROAS ${t.roas.toFixed(1)}x con ${formatAmount(t.spend, cur, 0)} invertidos.`
   if (t.roas >= 2 && t.revenue > 0) return `ROAS ${t.roas.toFixed(1)}x. Estable.`
   if (t.ctr >= 1.5) return `CTR ${t.ctr.toFixed(1)}% con ${t.clicks} clicks.`
   if (classification === 'healthy') return 'Métricas estables, sin problemas.'
@@ -380,13 +383,14 @@ function buildAiSummary(input: {
   winners: WinnerCard[]
   risks: RiskCard[]
   header: TodayHeader
+  cur: string
 }): TodayAiSummary {
-  const { actions, winners, risks, header } = input
+  const { actions, winners, risks, header, cur } = input
   const lines: string[] = []
 
   // Frase 1: estado general
   if (header.account_status === 'critical') {
-    lines.push(`Tu cuenta está en zona crítica con ${header.total_actions} acciones pendientes y $${header.avoidable_loss.toFixed(2)}/día en pérdida evitable.`)
+    lines.push(`Tu cuenta está en zona crítica con ${header.total_actions} acciones pendientes y ${formatAmount(header.avoidable_loss, cur)}/día en pérdida evitable.`)
   } else if (header.account_status === 'at_risk') {
     lines.push(`Tu cuenta está en riesgo: ${risks.length} campañas con problemas y solo ${winners.length} funcionando bien.`)
   } else if (header.account_status === 'healthy') {

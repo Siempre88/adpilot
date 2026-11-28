@@ -27,6 +27,8 @@ import type {
   WindowSnapshot,
 } from '../types'
 import { insightsCutoffDate } from '@/lib/meta/transform'
+import { formatAmount } from '@/lib/currency'
+import { getActiveCurrency } from '@/lib/account-currency'
 
 const SEVERITY_RANK: Record<SignalSeverity, number> = {
   critical: 0,
@@ -70,6 +72,7 @@ const SIGNAL_LABELS: Record<SignalType, string> = {
 
 export async function getRecommendationsData(userId: string): Promise<RecommendationsResponse> {
   const supabase = await createClient()
+  const cur = await getActiveCurrency(supabase) // moneda de la cuenta activa
 
   // 1. Empty: no data sync yet
   const { data: lastSync } = await supabase
@@ -161,6 +164,7 @@ export async function getRecommendationsData(userId: string): Promise<Recommenda
       windows,
       signals: signalsDisplay,
       reason: r.reason,
+      cur,
     })
 
     const detail: RecommendationDetail = {
@@ -177,7 +181,7 @@ export async function getRecommendationsData(userId: string): Promise<Recommenda
       confidence: (r.confidence as RecommendationConfidence) ?? 'low',
       impact_value: impactValue,
       impact_type: impactType,
-      impact_description: impactDescription(impactType, impactValue),
+      impact_description: impactDescription(impactType, impactValue, cur),
       metrics: cardMetrics,
       signals_count: signalsDisplay.length,
       reviewed_at: r.reviewed_at as string | null,
@@ -356,12 +360,12 @@ function urgencyFromActionAndSeverity(a: RecommendationAction, s: SignalSeverity
   return 'no_rush'
 }
 
-function impactDescription(type: 'opportunity' | 'loss_prevention', value: number): string {
+function impactDescription(type: 'opportunity' | 'loss_prevention', value: number, cur: string): string {
   if (value <= 0) return 'Sin impacto estimable'
   const monthly = r2(value * 30)
   return type === 'loss_prevention'
-    ? `Ahorras $${value.toFixed(2)}/día (~$${monthly.toFixed(0)}/mes)`
-    : `+$${value.toFixed(2)}/día (~$${monthly.toFixed(0)}/mes)`
+    ? `Ahorras ${formatAmount(value, cur)}/día (~${formatAmount(monthly, cur, 0)}/mes)`
+    : `+${formatAmount(value, cur)}/día (~${formatAmount(monthly, cur, 0)}/mes)`
 }
 
 function buildReasoning(input: {
@@ -370,8 +374,9 @@ function buildReasoning(input: {
   windows: WindowSnapshot[]
   signals: SignalDisplay[]
   reason: string
+  cur: string
 }): string {
-  const { campaignName, action, windows, signals, reason } = input
+  const { campaignName, action, windows, signals, reason, cur } = input
   const w7 = windows.find(w => w.window === '7d')
   const w3 = windows.find(w => w.window === '3d')
 
@@ -388,11 +393,11 @@ function buildReasoning(input: {
   // Frase 2: dato concreto si hay window
   if (w7 && w7.daysCovered > 0) {
     if (w7.spend > 0 && w7.conversions === 0) {
-      parts.push(`En 7 días gastó $${w7.spend.toFixed(2)} sin conversiones.`)
+      parts.push(`En 7 días gastó ${formatAmount(w7.spend, cur)} sin conversiones.`)
     } else if (w7.roas > 0) {
-      parts.push(`En 7 días: $${w7.spend.toFixed(2)} de spend, ROAS ${w7.roas.toFixed(1)}x.`)
+      parts.push(`En 7 días: ${formatAmount(w7.spend, cur)} de gasto, ROAS ${w7.roas.toFixed(1)}x.`)
     } else if (w7.ctr > 0) {
-      parts.push(`En 7 días: $${w7.spend.toFixed(2)} de spend, CTR ${w7.ctr.toFixed(2)}%.`)
+      parts.push(`En 7 días: ${formatAmount(w7.spend, cur)} de gasto, CTR ${w7.ctr.toFixed(2)}%.`)
     }
   }
 

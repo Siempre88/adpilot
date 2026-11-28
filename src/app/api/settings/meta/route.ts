@@ -4,6 +4,7 @@ import { createClient } from '@/lib/db/supabase/server'
 import { explainMetaError } from '@/lib/meta/errors'
 import { debugToken, exchangeForLongLivedToken } from '@/lib/meta/token'
 import { encryptToken } from '@/lib/security/token-crypto'
+import { normalizeCurrency } from '@/lib/currency'
 
 const GRAPH_API = 'https://graph.facebook.com/v21.0'
 
@@ -113,11 +114,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, status: 'invalid', message: explainMetaError(accJson.error).message }, { status: 403 })
     }
 
+    // Nombre, moneda y zona horaria reales de la cuenta. La moneda importa
+    // desde el primer momento: todos los montos de Meta vienen en ella.
     let accountName = accountId
+    let accountCurrency: string | null = null
+    let accountTimezone: string | null = null
     try {
-      const nameRes = await fetch(`${GRAPH_API}/${accountId}?fields=name&access_token=${token}`, { cache: 'no-store' })
-      const nameJson = await nameRes.json()
-      if (nameJson.name) accountName = nameJson.name
+      const infoRes = await fetch(`${GRAPH_API}/${accountId}?fields=name,currency,timezone_name&access_token=${token}`, { cache: 'no-store' })
+      const info = await infoRes.json()
+      if (info.name) accountName = info.name
+      if (typeof info.currency === 'string') accountCurrency = info.currency
+      if (typeof info.timezone_name === 'string') accountTimezone = info.timezone_name
     } catch {}
 
     const supabase = await createClient()
@@ -137,6 +144,18 @@ export async function POST(req: NextRequest) {
     if (dbError) {
       console.error('[Settings] DB error:', dbError)
       return NextResponse.json({ ok: false, status: 'invalid', message: 'Error al guardar conexión' }, { status: 500 })
+    }
+
+    // Ficha de la cuenta con su moneda (el sync la mantiene al día después).
+    {
+      const account: Record<string, unknown> = { id: accountId, user_id: auth.user.id, name: accountName, updated_at: now }
+      if (accountCurrency) account.currency = accountCurrency
+      if (accountTimezone) account.timezone = accountTimezone
+      const { data: existingAccount } = await supabase.from('ad_accounts').select('id').eq('id', accountId).maybeSingle()
+      const { error: accountError } = existingAccount
+        ? await supabase.from('ad_accounts').update(account).eq('id', accountId)
+        : await supabase.from('ad_accounts').insert(account)
+      if (accountError) console.error('[Settings] No se pudo guardar la ficha de la cuenta:', accountError.message)
     }
 
     // La cuenta recién conectada pasa a ser la activa.
@@ -173,6 +192,7 @@ export async function POST(req: NextRequest) {
       status: 'connected',
       account_id: accountId,
       account_name: accountName,
+      currency: normalizeCurrency(accountCurrency),
       expires: check.expiresAt,
       message: exchanged
         ? `Cuenta ${accountName} conectada. El token se extendió a larga duración.`

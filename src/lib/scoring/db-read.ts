@@ -18,6 +18,7 @@ import type {
 import { type DailyInsightRow, metricsFromDailyRows } from './metrics'
 import { campaignResult, measuresConversions, objectiveKind, objectiveLabel } from './objective'
 import { insightsCutoffDate } from '@/lib/meta/transform'
+import { formatAmount } from '@/lib/currency'
 
 const ACTION_LABELS: Record<RecommendationAction, string> = {
   PAUSE: 'Pausar',
@@ -81,6 +82,7 @@ export async function getCampaignsFromDB(
     const rec = recById.get(c.id)
     const hasData = totalsById.has(c.id) || Boolean(score)
 
+    const cur = currencyByAccount.get(c.ad_account_id as string) ?? 'USD'
     const kind = objectiveKind(c.objective)
     const result = campaignResult(kind, totals, totals.conversionEvent)
     const tracksConversions = measuresConversions(kind, totals)
@@ -106,8 +108,8 @@ export async function getCampaignsFromDB(
       confidence,
       description: impactValue > 0
         ? (impactType === 'loss_prevention'
-            ? `Ahorras $${impactValue.toFixed(2)}/día`
-            : `+$${impactValue.toFixed(2)}/día`)
+            ? `Ahorras ${formatAmount(impactValue, cur)}/día`
+            : `+${formatAmount(impactValue, cur)}/día`)
         : 'Sin impacto estimable',
     }
 
@@ -141,7 +143,7 @@ export async function getCampaignsFromDB(
       recommendation,
       impact,
       has_data: hasData,
-      currency: currencyByAccount.get(c.ad_account_id as string) ?? 'USD',
+      currency: cur,
       has_revenue: totals.hasRevenue,
       avg_conversion_value: totals.hasRevenue && totals.conversions > 0 ? r2(totals.revenue / totals.conversions) : null,
       objective_label: objectiveLabel(kind),

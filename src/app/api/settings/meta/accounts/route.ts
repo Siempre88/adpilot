@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser, getMetaConnection } from '@/lib/auth'
 import { createClient } from '@/lib/db/supabase/server'
+import { getAccountCurrency } from '@/lib/account-currency'
+import { DEFAULT_CURRENCY, normalizeCurrency } from '@/lib/currency'
 
 const GRAPH_API = 'https://graph.facebook.com/v21.0'
 
@@ -39,13 +41,23 @@ export async function GET(req: NextRequest) {
     .order('account_name', { ascending: true })
 
   const active = await getMetaConnection(auth.user.id)
+
+  // Moneda de cada cuenta (la guarda el sync con el dato real de Meta).
+  const ids = (rows ?? []).map(r => r.ad_account_id as string)
+  const { data: accountRows } = ids.length
+    ? await supabase.from('ad_accounts').select('id, currency').in('id', ids)
+    : { data: [] as { id: string; currency: string }[] }
+  const currencyById = new Map((accountRows ?? []).map(a => [a.id as string, normalizeCurrency(a.currency as string)]))
+
   const accounts = (rows ?? []).map(r => ({
     account_id: r.ad_account_id as string,
     account_name: (r.account_name as string | null) || (r.ad_account_id as string),
     token_status: r.token_status as string,
     expires_at: r.expires_at as string | null,
+    currency: currencyById.get(r.ad_account_id as string) ?? DEFAULT_CURRENCY,
     is_active: r.ad_account_id === active?.ad_account_id,
   }))
+  const activeCurrency = accounts.find(a => a.is_active)?.currency ?? DEFAULT_CURRENCY
 
   let available: AvailableAccount[] = []
   if (active && req.nextUrl.searchParams.get('discover') === '1') {
@@ -55,7 +67,13 @@ export async function GET(req: NextRequest) {
     } catch {}
   }
 
-  return NextResponse.json({ ok: true, active_account_id: active?.ad_account_id ?? null, accounts, available })
+  return NextResponse.json({
+    ok: true,
+    active_account_id: active?.ad_account_id ?? null,
+    active_currency: activeCurrency,
+    accounts,
+    available,
+  })
 }
 
 // PATCH — cambia la cuenta activa. Desde ese momento RLS muestra solo sus datos.
@@ -95,5 +113,6 @@ export async function PATCH(req: NextRequest) {
     ok: true,
     active_account_id: accountId,
     account_name: connection.account_name || accountId,
+    currency: await getAccountCurrency(supabase, accountId),
   })
 }

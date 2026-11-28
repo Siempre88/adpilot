@@ -34,4 +34,6 @@ export interface AccountSnapshot {
   avoidable_loss_per_day: number
   revenue_opportunity_per_day: number
   last_sync: string | null
+  /** Moneda de la cuenta publicitaria: todos los montos están en ella. */
+  currency: string
 }

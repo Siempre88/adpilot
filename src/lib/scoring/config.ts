@@ -1,5 +1,8 @@
 // AdPilot — Scoring config: thresholds determinísticos.
-// Defaults globales para MVP. Más adelante: por usuario.
+// Los valores de DEFAULT_CONFIG están pensados en DÓLARES. Para una cuenta en
+// otra moneda se pasan por withCurrency(), que escala los umbrales de dinero.
+
+import { DEFAULT_CURRENCY, formatAmount, moneyScale, normalizeCurrency } from '@/lib/currency'
 
 export interface ScoringConfig {
   // Targets (lo que se considera "saludable")
@@ -28,6 +31,11 @@ export interface ScoringConfig {
   // genéricos y NO se puede afirmar que una campaña es rentable o cara.
   hasUserTargetCPA: boolean
   hasUserTargetROAS: boolean
+
+  // Moneda de la cuenta. Todos los montos de las métricas vienen en ella.
+  currency: string
+  /** Unidades de la moneda por 1 USD (aprox). Escala los umbrales escritos en dólares. */
+  moneyScale: number
 }
 
 export const DEFAULT_CONFIG: ScoringConfig = {
@@ -49,4 +57,33 @@ export const DEFAULT_CONFIG: ScoringConfig = {
   minSpendForDecision: 10,
   hasUserTargetCPA: false,
   hasUserTargetROAS: false,
+  currency: DEFAULT_CURRENCY,
+  moneyScale: 1,
+}
+
+/**
+ * Adapta una config a la moneda de la cuenta: escala los umbrales de dinero.
+ * La meta de costo del usuario (targetCPA con hasUserTargetCPA) NO se escala:
+ * el usuario ya la escribió en la moneda de su cuenta.
+ * Debe llamarse una sola vez, sobre una config aún en dólares.
+ */
+export function withCurrency(config: ScoringConfig, currency: string | null | undefined): ScoringConfig {
+  const code = normalizeCurrency(currency)
+  const scale = moneyScale(code)
+  return {
+    ...config,
+    currency: code,
+    moneyScale: scale,
+    targetCPA: config.hasUserTargetCPA ? config.targetCPA : config.targetCPA * scale,
+    zombieMinSpend: config.zombieMinSpend * scale,
+    zombieMinSpendStrict: config.zombieMinSpendStrict * scale,
+    scaleMinSpend: config.scaleMinSpend * scale,
+    newCampaignMaxSpend: config.newCampaignMaxSpend * scale,
+    minSpendForDecision: config.minSpendForDecision * scale,
+  }
+}
+
+/** Monto en la moneda de la cuenta, para los textos del motor. */
+export function money(config: ScoringConfig, value: number, decimals = 2): string {
+  return formatAmount(value, config.currency, decimals)
 }

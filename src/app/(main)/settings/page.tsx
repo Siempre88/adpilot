@@ -41,6 +41,7 @@ export default function SettingsPage() {
   const [goalsResult, setGoalsResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [goalsAreDefault, setGoalsAreDefault] = useState(false)
   const [goalsAccountName, setGoalsAccountName] = useState<string | null>(null)
+  const [goalsCurrency, setGoalsCurrency] = useState('USD')
 
   async function loadStatus() {
     setLoading(true)
@@ -81,7 +82,7 @@ export default function SettingsPage() {
       })
       const data = await res.json()
       if (res.ok && data.ok) {
-        notifyAccountChanged() // el layout remonta esta página con la cuenta nueva
+        notifyAccountChanged({ currency: data.currency }) // el layout remonta esta página con la cuenta nueva
         return
       }
       setAccountsResult({ ok: false, message: data.message || 'No se pudo cambiar de cuenta' })
@@ -103,7 +104,7 @@ export default function SettingsPage() {
       })
       const data = await res.json()
       if (res.ok && data.ok) {
-        notifyAccountChanged({ sync: true }) // cuenta nueva: traer sus campañas ya
+        notifyAccountChanged({ sync: true, currency: data.currency }) // cuenta nueva: traer sus campañas ya
         return
       }
       setAccountsResult({ ok: false, message: data.message || 'No se pudo conectar la cuenta' })
@@ -125,6 +126,7 @@ export default function SettingsPage() {
       })
       setGoalsAreDefault(Boolean(data.is_default))
       setGoalsAccountName(data.account_name ?? null)
+      setGoalsCurrency(data.currency || 'USD')
     } catch {
       // deja los inputs vacíos
     }
@@ -187,7 +189,7 @@ export default function SettingsPage() {
         setAccountId('')
         // La cuenta conectada queda activa: el layout remonta esta página y el
         // selector, y sincroniza de inmediato (cuenta o token nuevos).
-        notifyAccountChanged({ sync: true })
+        notifyAccountChanged({ sync: true, currency: data.currency })
         return
       }
     } catch {
@@ -413,6 +415,7 @@ export default function SettingsPage() {
         </h2>
         <p className="mb-4 text-xs text-zinc-500">
           Son por cuenta publicitaria: cada negocio tiene su propio margen. AdPilot las usa para decir si una campaña es rentable.
+          Escríbelas en la moneda de esta cuenta ({goalsCurrency}).
           {goalsAreDefault && ' Esta cuenta aún no tiene metas, así que AdPilot muestra el costo por conversión pero no afirma si es bueno o malo.'}
         </p>
 
@@ -425,7 +428,7 @@ export default function SettingsPage() {
           <div className="space-y-3">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-zinc-400">Costo máximo por conversión ($)</label>
+                <label className="mb-1 block text-[11px] font-medium text-zinc-400">Costo máximo por conversión ({goalsCurrency})</label>
                 <input type="number" min="0" step="0.01" inputMode="decimal"
                   value={goals.target_cpa}
                   onChange={e => setGoals(g => ({ ...g, target_cpa: e.target.value }))}
@@ -443,7 +446,7 @@ export default function SettingsPage() {
                 <p className="mt-1 text-[10px] text-zinc-600">Opcional. Solo si Meta mide el valor de tus ventas</p>
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-zinc-400">Presupuesto mensual ($)</label>
+                <label className="mb-1 block text-[11px] font-medium text-zinc-400">Presupuesto mensual ({goalsCurrency})</label>
                 <input type="number" min="0" step="1" inputMode="decimal"
                   value={goals.monthly_budget}
                   onChange={e => setGoals(g => ({ ...g, monthly_budget: e.target.value }))}

@@ -14,7 +14,7 @@ import type { CampaignClassification, MetricSet } from './types'
 export function hasEnoughData(m: MetricSet, config: ScoringConfig = DEFAULT_CONFIG): boolean {
   if (m.spend === 0 && m.impressions === 0) return false
   if (m.spend < config.newCampaignMaxSpend) return false
-  if (m.impressions < config.learningMinImpressions && m.spend < 15) return false
+  if (m.impressions < config.learningMinImpressions && m.spend < 15 * config.moneyScale) return false
   // Un gasto ya alto justifica decidir aunque sean pocos días.
   if (m.spend >= config.zombieMinSpendStrict) return true
   return m.daysCovered >= config.minDaysForDecision && m.spend >= config.minSpendForDecision
@@ -77,10 +77,11 @@ export function classifyCampaign(
 }
 
 function classifyByClicks(m: MetricSet, config: ScoringConfig): CampaignClassification {
-  if (m.ctr >= 3.0 && m.cpc < 0.10) return 'winner'
-  if (m.ctr >= 1.5 && m.cpc < 0.50) return 'winner'
+  const s = config.moneyScale // los umbrales de CPC y gasto están escritos en dólares
+  if (m.ctr >= 3.0 && m.cpc < 0.10 * s) return 'winner'
+  if (m.ctr >= 1.5 && m.cpc < 0.50 * s) return 'winner'
   if (m.ctr >= config.minCTR) return 'healthy'
   if (m.ctr >= config.minCTR * 0.5) return 'at_risk'
-  if (m.spend > 10) return 'loser'
+  if (m.spend > 10 * s) return 'loser'
   return 'at_risk'
 }

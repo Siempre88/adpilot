@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { getAuthUser, getMetaConnection } from '@/lib/auth'
 import { createClient } from '@/lib/db/supabase/server'
 import { getAccountGoals } from '@/lib/scoring/user-config'
+import { getAccountCurrency } from '@/lib/account-currency'
+import { DEFAULT_CURRENCY } from '@/lib/currency'
 
 // Cada meta es opcional: quien solo conoce su costo máximo por conversión no
 // tiene por qué inventar un ROAS. null = sin meta (el motor no asume un valor).
@@ -26,6 +28,7 @@ export async function GET() {
     return NextResponse.json({
       account_id: null,
       account_name: null,
+      currency: DEFAULT_CURRENCY,
       target_cpa: null,
       target_roas: null,
       monthly_budget: null,
@@ -39,6 +42,7 @@ export async function GET() {
   return NextResponse.json({
     account_id: connection.ad_account_id,
     account_name: connection.account_name || connection.ad_account_id,
+    currency: await getAccountCurrency(supabase, connection.ad_account_id),
     ...goals,
     is_default: goals.target_cpa == null && goals.target_roas == null,
   })

@@ -15,6 +15,7 @@ import { getRecommendations } from '../tools/get-recommendations'
 import { getSignals } from '../tools/get-signals'
 import { simulateScaling } from '../tools/simulate-scaling'
 import type { AccountSnapshot, AnalystEmpty, ChatMessage } from '../types'
+import { getActiveCurrency } from '@/lib/account-currency'
 
 // ─── Empty-state precheck ───
 // Llamar antes de invocar el LLM. Devuelve null si todo OK.
@@ -63,6 +64,7 @@ export async function precheckAnalyst(userId: string): Promise<AnalystEmpty | nu
 
 async function loadSnapshot(userId: string): Promise<AccountSnapshot> {
   const supabase = await createClient()
+  const currency = await getActiveCurrency(supabase)
 
   const [campaignsRes, scoresRes, recsRes, syncRes] = await Promise.all([
     supabase.from('campaigns').select('id').eq('user_id', userId).eq('is_active', true),
@@ -86,6 +88,7 @@ async function loadSnapshot(userId: string): Promise<AccountSnapshot> {
     avoidable_loss_per_day: r2(unreviewed.filter(r => r.impact_type === 'loss_prevention').reduce((s, r) => s + Number(r.impact_value || 0), 0)),
     revenue_opportunity_per_day: r2(unreviewed.filter(r => r.impact_type === 'opportunity').reduce((s, r) => s + Number(r.impact_value || 0), 0)),
     last_sync: (syncRes.data?.completed_at as string) ?? null,
+    currency,
   }
 }
 

@@ -130,7 +130,7 @@ export function RecommendationCard({ rec, onReviewed }: CardProps) {
               rec.impact_type === 'loss_prevention' ? 'text-red-300' : 'text-emerald-300'
             )}>
               {rec.impact_value > 0
-                ? (rec.impact_type === 'loss_prevention' ? `-$${rec.impact_value.toFixed(2)}/d` : `+$${rec.impact_value.toFixed(2)}/d`)
+                ? (rec.impact_type === 'loss_prevention' ? `-${formatCurrency(rec.impact_value)}/d` : `+${formatCurrency(rec.impact_value)}/d`)
                 : '—'}
             </p>
           </div>
