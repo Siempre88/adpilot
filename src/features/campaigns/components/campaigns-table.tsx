@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { cn, formatCurrency, formatPercent } from '@/lib/utils'
+import { cn, formatCurrency, formatMoney, formatPercent } from '@/lib/utils'
 import {
   ArrowUpDown, Loader2, TrendingUp, Pause, Eye, Palette, Target, Clock,
   Filter, TrendingDown, ExternalLink, Info,
@@ -264,6 +264,7 @@ export function CampaignsTable({ maxCampaigns }: { maxCampaigns?: number } = {})
               <th className="px-4 py-3 text-right"><SortHeader label="CPC" sortKeyName="avg_cpc" /></th>
               <th className="px-4 py-3 text-right"><span className="text-xs font-medium uppercase tracking-wider text-zinc-400">Resultado</span></th>
               <th className="px-4 py-3 text-right"><span className="text-xs font-medium uppercase tracking-wider text-zinc-400">Costo / resultado</span></th>
+              <th className="px-4 py-3 text-right"><span className="text-xs font-medium uppercase tracking-wider text-zinc-400" title="Ingresos que reporta tu píxel divididos entre el gasto">Retorno (ROAS)</span></th>
             </tr>
           </thead>
           <tbody>
@@ -382,6 +383,21 @@ export function CampaignsTable({ maxCampaigns }: { maxCampaigns?: number } = {})
                       </div>
                     ) : NO_VALUE}
                   </td>
+                  <td className="px-4 py-3 text-right">
+                    {hasDelivery && c.has_revenue ? (
+                      <div title="Calculado con el valor de compra que envía tu píxel. Si ese valor está en otra moneda, el retorno es incorrecto.">
+                        <p className={cn('text-sm font-semibold', c.roas >= 2 ? 'text-green-400' : c.roas >= 1 ? 'text-yellow-400' : 'text-red-400')}>
+                          {c.roas.toFixed(1)}x
+                        </p>
+                        <p className="text-[10px] text-zinc-500">ingresos {formatMoney(c.total_conversion_value, c.currency)}</p>
+                        {c.avg_conversion_value != null && (
+                          <p className="text-[10px] text-zinc-500">{formatMoney(c.avg_conversion_value, c.currency)} por {c.result_unit ?? 'conversión'}</p>
+                        )}
+                      </div>
+                    ) : hasDelivery && c.measures_conversions ? (
+                      <span className="text-[10px] text-zinc-600" title="Meta no reporta el valor de las conversiones de esta campaña">sin valor de venta</span>
+                    ) : NO_VALUE}
+                  </td>
                 </tr>
               )
             })}
@@ -393,6 +409,8 @@ export function CampaignsTable({ maxCampaigns }: { maxCampaigns?: number } = {})
         <Info className="mt-0.5 h-3 w-3 shrink-0" />
         <p>
           La nota y la decisión se calculan con los últimos 7 días y según el objetivo de cada campaña.
+          El retorno usa el valor de compra que envía tu píxel, leído en la moneda de la cuenta publicitaria:
+          si el píxel manda el precio en otra moneda, el retorno sale inflado o reducido.
           Los borradores no aparecen: Meta no entrega por su API las campañas sin publicar.
         </p>
       </div>

@@ -98,7 +98,7 @@ export function recommendationFromSignals(
 
   return {
     action,
-    reason: winner.explanation + costNote,
+    reason: winner.explanation + costNote + revenueNote(metrics),
     expectedImpact: {
       type: winner.impact_type,
       value: winner.impact_value,
@@ -146,6 +146,15 @@ export function signalsToAlerts(
 }
 
 // ─── Helpers ───
+
+// Cuando la clasificación depende del ROAS, se dice con qué valor se calculó.
+// Ese valor lo envía el píxel: si está en otra moneda o mal configurado, el
+// ROAS es falso, y el usuario solo puede notarlo si ve el número.
+function revenueNote(m: MetricSet): string {
+  if (!m.hasRevenue || m.conversions === 0) return ''
+  const perConversion = m.revenue / m.conversions
+  return ` Según tu píxel: ROAS ${m.roas.toFixed(1)}x, con un valor de ${perConversion.toFixed(2)} por conversión.`
+}
 
 function pickPrimarySignal(signals: Signal[]): Signal {
   return [...signals].sort((a, b) => {
@@ -218,7 +227,7 @@ function defaultRecommendation(
 
   return {
     action: 'MONITOR',
-    reason: `Score ${score.score}/100. Métricas estables. Mantener y revisar en 2-3 días.`,
+    reason: `Score ${score.score}/100. Métricas estables. Mantener y revisar en 2-3 días.` + revenueNote(metrics),
     expectedImpact: { type: 'opportunity', value: 0, description: 'Sin cambio proyectado' },
     urgency: 'no_rush',
     confidence: score.confidence,

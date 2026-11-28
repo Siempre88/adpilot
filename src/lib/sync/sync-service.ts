@@ -17,6 +17,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createClient } from '@/lib/db/supabase/server'
 import {
+  getAccountInfo,
   getCampaigns as fetchMetaCampaigns,
   getAccountInsightsDaily,
   type MetaCredentials,
@@ -108,14 +109,24 @@ async function hasActiveSync(db: Db, userId: string, accountId: string): Promise
 
 async function syncCampaigns(db: Db, userId: string, creds: MetaCredentials): Promise<number> {
   const { accountId } = creds
-  const metaCampaigns = await fetchMetaCampaigns(creds)
+  const [metaCampaigns, info] = await Promise.all([fetchMetaCampaigns(creds), getAccountInfo(creds)])
 
   const now = new Date().toISOString()
   let synced = 0
 
-  await db
-    .from('ad_accounts')
-    .upsert({ id: accountId, user_id: userId, name: accountId, created_at: now }, { onConflict: 'id' })
+  // Moneda y zona horaria REALES de la cuenta (los defaults de la tabla son
+  // USD / New_York). Si Meta no las devuelve, no se pisa lo que ya había.
+  const account: Record<string, unknown> = { id: accountId, user_id: userId, updated_at: now }
+  if (info.name) account.name = info.name
+  if (info.currency) account.currency = info.currency
+  if (info.timezone) account.timezone = info.timezone
+
+  const { data: existingAccount } = await db.from('ad_accounts').select('id').eq('id', accountId).maybeSingle()
+  if (existingAccount) {
+    await db.from('ad_accounts').update(account).eq('id', accountId)
+  } else {
+    await db.from('ad_accounts').insert({ name: accountId, created_at: now, ...account })
+  }
 
   const metaIds = new Set<string>()
   for (const c of metaCampaigns) {

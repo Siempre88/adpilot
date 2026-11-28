@@ -13,6 +13,21 @@ export function formatCurrency(value: number): string {
   }).format(value)
 }
 
+// Monto con el código de moneda explícito ("USD 2,094.00"). Se usa donde
+// confundir la moneda cambia la conclusión (ingresos, valor por compra).
+export function formatMoney(value: number, currency = 'USD'): string {
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency,
+      currencyDisplay: 'code',
+      minimumFractionDigits: 2,
+    }).format(value)
+  } catch {
+    return `${currency} ${value.toFixed(2)}`
+  }
+}
+
 export function formatPercent(value: number): string {
   return `${value.toFixed(2)}%`
 }

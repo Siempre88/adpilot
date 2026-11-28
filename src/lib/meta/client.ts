@@ -97,6 +97,36 @@ export async function validateMetaToken(token: string | undefined): Promise<{
   }
 }
 
+export interface MetaAccountInfo {
+  name: string | null
+  currency: string | null
+  timezone: string | null
+}
+
+/**
+ * Nombre, moneda y zona horaria de la cuenta publicitaria. La moneda importa:
+ * todos los montos de insights (gasto, valor de compras) vienen en ella.
+ * Nunca lanza: si falla, devuelve nulls y el sync sigue.
+ */
+export async function getAccountInfo(creds: MetaCredentials): Promise<MetaAccountInfo> {
+  try {
+    assertCredentials(creds)
+    const url = new URL(`${GRAPH_API_BASE}/${creds.accountId}`)
+    url.searchParams.set('access_token', creds.token)
+    url.searchParams.set('fields', 'name,currency,timezone_name')
+    const res = await fetch(url.toString(), { cache: 'no-store' })
+    const json = await res.json()
+    if (json.error) return { name: null, currency: null, timezone: null }
+    return {
+      name: typeof json.name === 'string' ? json.name : null,
+      currency: typeof json.currency === 'string' ? json.currency : null,
+      timezone: typeof json.timezone_name === 'string' ? json.timezone_name : null,
+    }
+  } catch {
+    return { name: null, currency: null, timezone: null }
+  }
+}
+
 export async function getCampaigns(creds: MetaCredentials): Promise<MetaCampaign[]> {
   const fields = 'id,name,status,objective,daily_budget,lifetime_budget,effective_status,created_time,updated_time'
   return graphFetchAll<MetaCampaign>(creds, `/${creds.accountId}/campaigns`, { fields, limit: '100' })

@@ -383,6 +383,10 @@ export interface CampaignWithMetrics extends Campaign {
   cost_per_result?: number | null
   result_unit?: string               // "visita", "compra", ...
   profitability_unknown?: boolean    // hay conversiones pero no hay meta de costo definida
+  // Retorno según el valor que reporta el píxel (en la moneda de la cuenta)
+  currency?: string                  // moneda de la cuenta publicitaria: USD, GTQ, ...
+  has_revenue?: boolean              // Meta reporta valor de conversiones
+  avg_conversion_value?: number | null  // valor medio por conversión
 }
 
 export interface DashboardSummary {

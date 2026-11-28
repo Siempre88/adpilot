@@ -67,6 +67,11 @@ export async function getCampaignsFromDB(
   const ids = campaigns.map(c => c.id)
   const totalsById = await loadTotals(supabase, ids, windowDays)
 
+  // Moneda de cada cuenta: todos los montos de Meta vienen en ella.
+  const accountIds = [...new Set(campaigns.map(c => c.ad_account_id as string))]
+  const { data: accountRows } = await supabase.from('ad_accounts').select('id, currency').in('id', accountIds)
+  const currencyByAccount = new Map((accountRows ?? []).map(a => [a.id as string, (a.currency as string) || 'USD']))
+
   const out: CampaignWithMetrics[] = campaigns.map(c => {
     const totals = totalsById.get(c.id) ?? emptyTotals()
     // La nota y la decisión las calcula el sync sobre los últimos 7 días, y solo
@@ -136,6 +141,9 @@ export async function getCampaignsFromDB(
       recommendation,
       impact,
       has_data: hasData,
+      currency: currencyByAccount.get(c.ad_account_id as string) ?? 'USD',
+      has_revenue: totals.hasRevenue,
+      avg_conversion_value: totals.hasRevenue && totals.conversions > 0 ? r2(totals.revenue / totals.conversions) : null,
       objective_label: objectiveLabel(kind),
       measures_conversions: tracksConversions,
       result_label: result.label,
