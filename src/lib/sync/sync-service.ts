@@ -6,10 +6,11 @@
 
 import { createClient } from '@/lib/db/supabase/server'
 import {
-  setRequestCredentials,
   getCampaigns as fetchMetaCampaigns,
-  getCampaignInsightsRaw,
+  getAccountInsightsDaily,
+  type MetaCredentials,
 } from '@/lib/meta/client'
+import { extractConversions, extractRevenue, insightsCutoffDate } from '@/lib/meta/transform'
 import { classifyCampaign } from '@/lib/scoring/classify'
 import { metricsFromDailyRows, type DailyInsightRow } from '@/lib/scoring/metrics'
 import { recommendationFromSignals } from '@/lib/scoring/recommendations'
@@ -80,9 +81,9 @@ async function hasActiveSync(userId: string): Promise<boolean> {
 
 // ─── Step 1: Sync raw campaigns from Meta ───
 
-async function syncCampaigns(userId: string, token: string, accountId: string): Promise<number> {
-  setRequestCredentials(token, accountId)
-  const metaCampaigns = await fetchMetaCampaigns()
+async function syncCampaigns(userId: string, creds: MetaCredentials): Promise<number> {
+  const { accountId } = creds
+  const metaCampaigns = await fetchMetaCampaigns(creds)
 
   const supabase = await createClient()
   const now = new Date().toISOString()
@@ -135,64 +136,54 @@ async function syncCampaigns(userId: string, token: string, accountId: string): 
   return synced
 }
 
-// ─── Step 2: Sync raw insights from Meta ───
+// ─── Step 2: Sync daily insights from Meta ───
+// Una fila REAL por campaña y por día (time_increment=1), últimos 14 días.
+// Upsert por (campaign_id, date): re-sincronizar corrige el mismo día, no lo duplica.
 
-async function syncInsights(userId: string, token: string, accountId: string): Promise<number> {
-  setRequestCredentials(token, accountId)
+const UPSERT_CHUNK = 500
 
-  let insights = await getCampaignInsightsRaw('last_7d')
-  if (insights.length === 0) insights = await getCampaignInsightsRaw('maximum')
+async function syncInsights(userId: string, creds: MetaCredentials): Promise<number> {
+  const insights = await getAccountInsightsDaily(creds, 'last_14d')
+  if (insights.length === 0) return 0
 
   const supabase = await createClient()
-  let synced = 0
 
+  // Solo campañas que existen en BD para este usuario (evita fallar por FK
+  // con campañas archivadas/eliminadas que Meta aún reporta en insights).
+  const { data: known } = await supabase.from('campaigns').select('id').eq('user_id', userId)
+  const knownIds = new Set((known ?? []).map(c => c.id as string))
+
+  const rows = []
   for (const i of insights) {
-    const spend = parseFloat(i.spend || '0')
-    const impressions = parseInt(i.impressions || '0')
-    const clicks = parseInt(i.clicks || '0')
-    const ctr = parseFloat(i.ctr || '0')
-    const cpc = parseFloat(i.cpc || '0')
-    const cpm = parseFloat(i.cpm || '0')
-    const reach = parseInt(i.reach || '0')
-    const frequency = parseFloat(i.frequency || '0')
+    if (!i.date_start || !knownIds.has(i.campaign_id)) continue
 
-    let conversions = 0
-    if (i.actions) {
-      const convTypes = ['purchase', 'lead', 'complete_registration', 'onsite_conversion.messaging_conversation_started_7d']
-      for (const a of i.actions) {
-        if (convTypes.includes(a.action_type)) conversions += parseInt(a.value || '0')
-      }
-    }
+    const spend = parseFloat(i.spend || '0') || 0
+    const conversions = Math.round(extractConversions(i.actions))
+    const conversionValue = extractRevenue(i.action_values)
 
-    let conversionValue = 0
-    if (i.action_values) {
-      for (const a of i.action_values) {
-        if (['purchase', 'omni_purchase'].includes(a.action_type)) conversionValue += parseFloat(a.value || '0')
-      }
-    }
+    rows.push({
+      campaign_id: i.campaign_id,
+      date: i.date_start,
+      impressions: parseInt(i.impressions || '0') || 0,
+      clicks: parseInt(i.clicks || '0') || 0,
+      spend: Math.round(spend * 100) / 100,
+      reach: parseInt(i.reach || '0') || 0,
+      frequency: Math.round((parseFloat(i.frequency || '0') || 0) * 100) / 100,
+      cpc: Math.round((parseFloat(i.cpc || '0') || 0) * 10000) / 10000,
+      cpm: Math.round((parseFloat(i.cpm || '0') || 0) * 10000) / 10000,
+      ctr: Math.round((parseFloat(i.ctr || '0') || 0) * 10000) / 10000,
+      conversions,
+      conversion_value: Math.round(conversionValue * 100) / 100,
+      cost_per_conversion: conversions > 0 ? Math.round((spend / conversions) * 100) / 100 : 0,
+    })
+  }
 
-    const date = i.date_start || new Date().toISOString().split('T')[0]
-
-    const { error } = await supabase.from('ad_insights_daily').upsert(
-      {
-        campaign_id: i.campaign_id,
-        date,
-        impressions,
-        clicks,
-        spend: Math.round(spend * 100) / 100,
-        reach,
-        frequency: Math.round(frequency * 100) / 100,
-        cpc: Math.round(cpc * 10000) / 10000,
-        cpm: Math.round(cpm * 10000) / 10000,
-        ctr: Math.round(ctr * 10000) / 10000,
-        conversions,
-        conversion_value: Math.round(conversionValue * 100) / 100,
-        cost_per_conversion: conversions > 0 ? Math.round((spend / conversions) * 100) / 100 : 0,
-      },
-      { onConflict: 'campaign_id,date' }
-    )
-
-    if (!error) synced++
+  let synced = 0
+  for (let start = 0; start < rows.length; start += UPSERT_CHUNK) {
+    const chunk = rows.slice(start, start + UPSERT_CHUNK)
+    const { error } = await supabase.from('ad_insights_daily').upsert(chunk, { onConflict: 'campaign_id,date' })
+    if (error) throw new Error(`No se pudieron guardar los insights: ${error.message}`)
+    synced += chunk.length
   }
 
   return synced
@@ -207,6 +198,9 @@ async function runMetricsEngine(userId: string): Promise<{ scores: number; signa
   const supabase = await createClient()
   const today = new Date().toISOString().split('T')[0]
   const timeWindow = 'last_7d'
+  // Solo días reales recientes: una campaña pausada hace meses no debe
+  // analizarse con datos viejos como si fueran "los últimos 7 días".
+  const cutoff = insightsCutoffDate(7)
 
   // Metas personalizadas del usuario (CPA/ROAS). Fallback a defaults genéricos.
   const config = await getUserScoringConfig(supabase, userId)
@@ -233,6 +227,7 @@ async function runMetricsEngine(userId: string): Promise<{ scores: number; signa
       .from('ad_insights_daily')
       .select('spend, impressions, clicks, ctr, cpc, cpm, conversions, conversion_value, frequency, reach')
       .eq('campaign_id', c.id)
+      .gte('date', cutoff)
       .order('date', { ascending: false })
       .limit(7)
 
@@ -343,8 +338,9 @@ export async function fullSync(userId: string, token: string, accountId: string)
   const syncId = logEntry?.id
 
   try {
-    const campaignsSynced = await syncCampaigns(userId, token, accountId)
-    const insightsSynced = await syncInsights(userId, token, accountId)
+    const creds: MetaCredentials = { token, accountId }
+    const campaignsSynced = await syncCampaigns(userId, creds)
+    const insightsSynced = await syncInsights(userId, creds)
     const engine = await runMetricsEngine(userId)
 
     if (syncId) {

@@ -445,6 +445,24 @@ npm run lint         # ESLint
   → guardian → factory-brain. Antes de deploy con datos, compliance es obligatorio.
 - **Aplicar en**: Todos los proyectos V5.
 
+### 2026-11-28: Credenciales por usuario NUNCA en variables de modulo
+- **Error**: El cliente de Meta guardaba token y cuenta en variables globales del modulo.
+  En serverless varias requests comparten instancia: un usuario podia leer la cuenta de otro.
+- **Fix**: Pasar credenciales explicitas como parametro en cada llamada.
+- **Aplicar en**: Cualquier integracion con tokens por usuario (Meta, Google, etc.).
+
+### 2026-11-28: Datos "diarios" deben pedirse y guardarse por dia
+- **Error**: Se pedia un agregado de 7 dias y se guardaba como una fila diaria; el motor
+  sumaba agregados solapados y contaba "dias" por numero de sincronizaciones.
+- **Fix**: Pedir con `time_increment=1`, upsert por (campaign_id, date) y leer siempre con
+  corte de fecha (`insightsCutoffDate`), no solo "ultimas N filas".
+- **Aplicar en**: Toda ingesta de metricas por periodo.
+
+### 2026-11-28: Meta reporta la misma conversion bajo varios action_type
+- **Error**: Sumar `purchase` + `omni_purchase` + `fb_pixel_purchase` duplicaba compras y ROAS.
+- **Fix**: Por familia de evento tomar solo la primera variante presente (`transform.ts`).
+- **Aplicar en**: Cualquier lectura de `actions` / `action_values` de Meta.
+
 ---
 
 *V5: La fabrica construye, lanza, opera y APRENDE. El usuario habla, tu construyes Y operas.*

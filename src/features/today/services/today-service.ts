@@ -21,6 +21,7 @@ import type {
   TodayResponse,
   WinnerCard,
 } from '../types'
+import { insightsCutoffDate } from '@/lib/meta/transform'
 
 const URGENCY_ORDER: Record<RecommendationUrgency, number> = {
   now: 0,
@@ -274,6 +275,7 @@ async function loadInsightTotals(
     .from('ad_insights_daily')
     .select('campaign_id, spend, conversion_value, conversions, clicks, impressions')
     .in('campaign_id', campaignIds)
+    .gte('date', insightsCutoffDate(7))
     .order('date', { ascending: false })
 
   const map = new Map<string, InsightTotals>()

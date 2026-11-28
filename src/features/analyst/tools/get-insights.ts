@@ -4,6 +4,7 @@
 
 import { createClient } from '@/lib/db/supabase/server'
 import { type DailyInsightRow, metricsFromDailyRows } from '@/lib/scoring/metrics'
+import { insightsCutoffDate } from '@/lib/meta/transform'
 
 export interface WindowMetrics {
   window: '1d' | '3d' | '7d' | '14d'
@@ -60,6 +61,7 @@ export async function getInsights(userId: string, opts?: { campaignId?: string }
     .from('ad_insights_daily')
     .select('campaign_id, date, spend, conversion_value, conversions, clicks, impressions, ctr, cpc, cpm, frequency, reach')
     .in('campaign_id', targetIds)
+    .gte('date', insightsCutoffDate(14))
     .order('date', { ascending: false })
     .limit(targetIds.length * 14)
 

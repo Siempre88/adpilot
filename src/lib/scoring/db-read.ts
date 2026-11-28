@@ -16,6 +16,7 @@ import type {
   RecommendationConfidence,
 } from '@/shared/types/database'
 import { type DailyInsightRow, metricsFromDailyRows } from './metrics'
+import { insightsCutoffDate } from '@/lib/meta/transform'
 
 const ACTION_LABELS: Record<RecommendationAction, string> = {
   PAUSE: 'Pausar',
@@ -164,6 +165,7 @@ async function loadTotals(
     .from('ad_insights_daily')
     .select('campaign_id, spend, conversion_value, conversions, clicks, impressions, frequency, reach, ctr, cpc, cpm')
     .in('campaign_id', campaignIds)
+    .gte('date', insightsCutoffDate(7))
     .order('date', { ascending: false })
 
   if (!data) return map

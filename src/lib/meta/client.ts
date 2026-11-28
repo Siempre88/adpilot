@@ -1,26 +1,20 @@
-// AdPilot — Meta layer: cliente HTTP a Graph API v21.0.
+// AdPilot — Meta layer: cliente HTTP a Graph API.
 // Solo lectura, sin lógica de negocio. Server-only (token NUNCA al frontend).
+//
+// IMPORTANTE: las credenciales se pasan EXPLÍCITAS en cada llamada.
+// Nunca guardar token/cuenta en variables de módulo: en serverless varias
+// requests comparten la misma instancia y un usuario terminaría leyendo
+// la cuenta de otro.
 
 import type { DatePreset, MetaCampaign, MetaInsight } from './types'
 
 const GRAPH_API_VERSION = 'v21.0'
 const GRAPH_API_BASE = `https://graph.facebook.com/${GRAPH_API_VERSION}`
+const MAX_PAGES = 20
 
-let _requestToken = ''
-let _requestAccountId = ''
-
-export function setRequestCredentials(token: string, accountId: string): void {
-  _requestToken = token
-  _requestAccountId = accountId
-}
-
-function getConfig() {
-  const token = _requestToken || process.env.META_ACCESS_TOKEN
-  const accountId = _requestAccountId || process.env.META_AD_ACCOUNT_ID
-  if (!token || !accountId) {
-    throw new Error('No Meta credentials available. Connect your account in Settings.')
-  }
-  return { token, accountId }
+export interface MetaCredentials {
+  token: string
+  accountId: string
 }
 
 export class MetaAuthError extends Error {
@@ -32,42 +26,74 @@ export class MetaAuthError extends Error {
   }
 }
 
-async function graphFetch<T>(path: string, params: Record<string, string> = {}): Promise<T> {
-  const { token } = getConfig()
-  const url = new URL(`${GRAPH_API_BASE}${path}`)
-  url.searchParams.set('access_token', token)
-  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
-
-  const res = await fetch(url.toString(), { next: { revalidate: 60 } })
-  const json = await res.json()
-
-  if (json.error) {
-    const code = json.error.code
-    const subcode = json.error.error_subcode
-    console.error('[Meta Ads API Error]', json.error)
-
-    if (code === 190 || code === 102) {
-      const status: 'expired' | 'invalid' =
-        subcode === 463 || subcode === 467 || subcode === 460 ? 'expired' : 'invalid'
-      throw new MetaAuthError(json.error.message, status)
-    }
-    throw new Error(`Meta API: ${json.error.message}`)
-  }
-
-  return json as T
+interface GraphError {
+  message: string
+  code?: number
+  error_subcode?: number
 }
 
-export async function validateMetaToken(inputToken?: string): Promise<{
+interface GraphPage<T> {
+  data?: T[]
+  paging?: { next?: string }
+  error?: GraphError
+}
+
+function assertCredentials(creds: MetaCredentials): void {
+  if (!creds?.token || !creds?.accountId) {
+    throw new Error('No Meta credentials available. Connect your account in Settings.')
+  }
+}
+
+function throwGraphError(error: GraphError): never {
+  console.error('[Meta Ads API Error]', { code: error.code, subcode: error.error_subcode, message: error.message })
+  if (error.code === 190 || error.code === 102) {
+    const sub = error.error_subcode
+    const status: 'expired' | 'invalid' = sub === 463 || sub === 467 || sub === 460 ? 'expired' : 'invalid'
+    throw new MetaAuthError(error.message, status)
+  }
+  throw new Error(`Meta API: ${error.message}`)
+}
+
+async function fetchPage<T>(url: string): Promise<GraphPage<T>> {
+  const res = await fetch(url, { cache: 'no-store' })
+  const json = (await res.json()) as GraphPage<T>
+  if (json.error) throwGraphError(json.error)
+  return json
+}
+
+// Trae todas las páginas de un endpoint de lista (sigue paging.next).
+async function graphFetchAll<T>(
+  creds: MetaCredentials,
+  path: string,
+  params: Record<string, string> = {}
+): Promise<T[]> {
+  assertCredentials(creds)
+  const url = new URL(`${GRAPH_API_BASE}${path}`)
+  url.searchParams.set('access_token', creds.token)
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
+
+  const out: T[] = []
+  let next: string | undefined = url.toString()
+  for (let page = 0; next && page < MAX_PAGES; page++) {
+    const json: GraphPage<T> = await fetchPage<T>(next)
+    if (json.data) out.push(...json.data)
+    next = json.paging?.next
+  }
+  return out
+}
+
+export async function validateMetaToken(token: string | undefined): Promise<{
   status: 'connected' | 'expired' | 'invalid' | 'missing'
   message: string
 }> {
-  // Prioridad: token explícito (por-usuario) → credenciales del request → env (solo dev)
-  const token = inputToken || _requestToken || process.env.META_ACCESS_TOKEN
   if (!token) {
     return { status: 'missing', message: 'No hay token de Meta. Conecta tu cuenta en Configuración.' }
   }
   try {
-    const res = await fetch(`${GRAPH_API_BASE}/debug_token?input_token=${token}&access_token=${token}`)
+    const url = new URL(`${GRAPH_API_BASE}/debug_token`)
+    url.searchParams.set('input_token', token)
+    url.searchParams.set('access_token', token)
+    const res = await fetch(url.toString(), { cache: 'no-store' })
     const json = await res.json()
     if (json.error) {
       if (json.error.code === 190) return { status: 'expired', message: 'Token expirado o sesión inválida' }
@@ -84,14 +110,9 @@ export async function validateMetaToken(inputToken?: string): Promise<{
   }
 }
 
-export async function getCampaigns(): Promise<MetaCampaign[]> {
-  const { accountId } = getConfig()
+export async function getCampaigns(creds: MetaCredentials): Promise<MetaCampaign[]> {
   const fields = 'id,name,status,objective,daily_budget,lifetime_budget,effective_status,created_time,updated_time'
-  const data = await graphFetch<{ data: MetaCampaign[] }>(`/${accountId}/campaigns`, {
-    fields,
-    limit: '100',
-  })
-  return data.data ?? []
+  return graphFetchAll<MetaCampaign>(creds, `/${creds.accountId}/campaigns`, { fields, limit: '100' })
 }
 
 const INSIGHT_FIELDS = [
@@ -110,50 +131,20 @@ const INSIGHT_FIELDS = [
   'cost_per_action_type',
 ].join(',')
 
-export async function getCampaignInsightsRaw(datePreset: DatePreset = 'last_7d'): Promise<MetaInsight[]> {
-  const { accountId } = getConfig()
-  const data = await graphFetch<{ data: MetaInsight[] }>(`/${accountId}/insights`, {
+/**
+ * Insights DIARIOS por campaña de toda la cuenta: una fila por campaña y por día
+ * (time_increment=1). Cada fila trae date_start = date_stop = ese día.
+ * Los días sin entrega no devuelven fila.
+ */
+export async function getAccountInsightsDaily(
+  creds: MetaCredentials,
+  datePreset: DatePreset = 'last_14d'
+): Promise<MetaInsight[]> {
+  return graphFetchAll<MetaInsight>(creds, `/${creds.accountId}/insights`, {
     fields: INSIGHT_FIELDS,
     level: 'campaign',
     date_preset: datePreset,
+    time_increment: '1',
     limit: '500',
   })
-  const results = data.data ?? []
-
-  if (results.length === 0 && datePreset !== 'maximum') {
-    console.log(`[Meta Ads] No insights for ${datePreset}, falling back to maximum`)
-    const fallback = await graphFetch<{ data: MetaInsight[] }>(`/${accountId}/insights`, {
-      fields: INSIGHT_FIELDS,
-      level: 'campaign',
-      date_preset: 'maximum',
-      limit: '500',
-    })
-    return fallback.data ?? []
-  }
-  return results
-}
-
-export async function getCampaignInsightsDaily(
-  campaignId: string,
-  datePreset: DatePreset = 'last_7d'
-): Promise<MetaInsight[]> {
-  const dailyFields = `${INSIGHT_FIELDS},date_start,date_stop`
-  const data = await graphFetch<{ data: MetaInsight[] }>(`/${campaignId}/insights`, {
-    fields: dailyFields,
-    date_preset: datePreset,
-    time_increment: '1',
-    limit: '100',
-  })
-  const results = data.data ?? []
-
-  if (results.length === 0 && datePreset !== 'maximum') {
-    const fallback = await graphFetch<{ data: MetaInsight[] }>(`/${campaignId}/insights`, {
-      fields: dailyFields,
-      date_preset: 'maximum',
-      time_increment: '1',
-      limit: '100',
-    })
-    return fallback.data ?? []
-  }
-  return results
 }

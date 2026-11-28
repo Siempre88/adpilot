@@ -4,6 +4,7 @@
 
 import { createClient } from '@/lib/db/supabase/server'
 import { type DailyInsightRow, metricsFromDailyRows } from '@/lib/scoring/metrics'
+import { insightsCutoffDate } from '@/lib/meta/transform'
 
 export type SimulationAction = 'SCALE_UP' | 'PAUSE' | 'REDUCE_BUDGET'
 
@@ -60,6 +61,7 @@ export async function simulateScaling(
       .from('ad_insights_daily')
       .select('spend, conversion_value, conversions, clicks, impressions, frequency, reach, ctr, cpc, cpm')
       .eq('campaign_id', campaignId)
+      .gte('date', insightsCutoffDate(7))
       .order('date', { ascending: false })
       .limit(7)
     rows = (data ?? []) as DailyInsightRow[]
@@ -77,6 +79,7 @@ export async function simulateScaling(
       .from('ad_insights_daily')
       .select('campaign_id, date, spend, conversion_value, conversions, clicks, impressions, frequency, reach, ctr, cpc, cpm')
       .in('campaign_id', ids)
+      .gte('date', insightsCutoffDate(7))
       .order('date', { ascending: false })
       .limit(ids.length * 7)
     rows = (data ?? []) as DailyInsightRow[]

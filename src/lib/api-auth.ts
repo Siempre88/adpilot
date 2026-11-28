@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { getAuthUser, getMetaConnection } from '@/lib/auth'
-import { setRequestCredentials } from '@/lib/meta/client'
 
 /**
  * Authenticate user AND load their Meta credentials.
@@ -28,9 +27,6 @@ export async function withMetaAuth() {
       ),
     }
   }
-
-  // Set credentials for this request
-  setRequestCredentials(connection.access_token, connection.ad_account_id)
 
   return { user: auth.user, connection }
 }

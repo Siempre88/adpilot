@@ -33,32 +33,43 @@ export function extractAction(actions: MetaInsightAction[] | undefined, type: st
   return 0
 }
 
+// Meta reporta el MISMO evento bajo varios action_type a la vez
+// (ej. una compra aparece como purchase, omni_purchase y
+// offsite_conversion.fb_pixel_purchase). Sumarlos duplica el resultado.
+// Por cada familia se toma SOLO la primera variante presente.
+const CONVERSION_FAMILIES: string[][] = [
+  ['omni_purchase', 'purchase', 'offsite_conversion.fb_pixel_purchase'],
+  ['lead', 'offsite_conversion.fb_pixel_lead'],
+  [
+    'omni_complete_registration',
+    'complete_registration',
+    'offsite_conversion.fb_pixel_complete_registration',
+  ],
+  ['onsite_conversion.messaging_conversation_started_7d'],
+]
+
+const REVENUE_FAMILY = ['omni_purchase', 'purchase', 'offsite_conversion.fb_pixel_purchase']
+
+function firstVariantValue(actions: MetaInsightAction[], variants: string[]): number {
+  for (const t of variants) {
+    const found = actions.find((a) => a.action_type === t)
+    if (found) return parseNum(found.value)
+  }
+  return 0
+}
+
+// Conversiones = compras + leads + registros + conversaciones iniciadas.
+// initiate_checkout NO cuenta: es un paso intermedio, no un resultado.
 export function extractConversions(actions: MetaInsightAction[] | undefined): number {
   if (!actions) return 0
-  const convTypes = [
-    'purchase',
-    'lead',
-    'complete_registration',
-    'initiate_checkout',
-    'offsite_conversion.fb_pixel_purchase',
-    'offsite_conversion.fb_pixel_lead',
-    'omni_purchase',
-    'onsite_conversion.messaging_conversation_started_7d',
-  ]
   let total = 0
-  for (const a of actions) {
-    if (convTypes.includes(a.action_type)) total += parseNum(a.value)
-  }
+  for (const family of CONVERSION_FAMILIES) total += firstVariantValue(actions, family)
   return total
 }
 
 export function extractRevenue(actionValues: MetaInsightAction[] | undefined): number {
   if (!actionValues) return 0
-  const revTypes = ['purchase', 'offsite_conversion.fb_pixel_purchase', 'omni_purchase']
-  for (const a of actionValues) {
-    if (revTypes.includes(a.action_type)) return parseNum(a.value)
-  }
-  return 0
+  return firstVariantValue(actionValues, REVENUE_FAMILY)
 }
 
 export function mapDeliveryStatus(effectiveStatus: string): string {
@@ -91,4 +102,13 @@ export function mapObjective(objective: string): string {
     VIDEO_VIEWS: 'OUTCOME_AWARENESS',
   }
   return map[objective] ?? 'OUTCOME_SALES'
+}
+
+// Fecha (YYYY-MM-DD, UTC) de hace N días. Sirve como corte al leer
+// ad_insights_daily: solo cuentan filas dentro de la ventana reciente.
+// Se usa 1 día de margen porque la cuenta de anuncios puede ir atrás de UTC.
+export function insightsCutoffDate(windowDays: number): string {
+  const d = new Date()
+  d.setUTCDate(d.getUTCDate() - (windowDays + 1))
+  return d.toISOString().split('T')[0]
 }

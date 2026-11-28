@@ -26,6 +26,7 @@ import type {
   SignalDisplay,
   WindowSnapshot,
 } from '../types'
+import { insightsCutoffDate } from '@/lib/meta/transform'
 
 const SEVERITY_RANK: Record<SignalSeverity, number> = {
   critical: 0,
@@ -271,6 +272,7 @@ async function loadInsightRows(
     .from('ad_insights_daily')
     .select('campaign_id, date, spend, conversion_value, conversions, clicks, impressions, ctr, cpc, cpm, frequency, reach')
     .in('campaign_id', campaignIds)
+    .gte('date', insightsCutoffDate(14))
     .order('date', { ascending: false })
 
   const map = new Map<string, DailyRow[]>()
