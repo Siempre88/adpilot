@@ -485,6 +485,16 @@ npm run lint         # ESLint
   `targetCPA` generico nunca se presenta al usuario como si fuera su meta.
 - **Aplicar en**: Toda señal o regla nueva del motor de scoring.
 
+### 2026-11-28: RLS filtra filas, no columnas
+- **Error**: `profiles_update_own` permitia `update profiles set plan = 'pro'` desde el
+  navegador. Y el token de Meta se guardaba en claro en una fila que el usuario puede leer.
+- **Fix**: privilegios por columna en `profiles` (migracion 008): `authenticated` solo escribe
+  las columnas que la app edita. Token cifrado en el servidor con AES-256-GCM
+  (`lib/security/token-crypto.ts`, variable `META_TOKEN_ENCRYPTION_KEY`, server-only).
+- **Ojo**: al agregar a `profiles` una columna editable por el usuario hay que sumarla al
+  `GRANT UPDATE` o el update falla con "permission denied".
+- **Aplicar en**: Toda tabla con columnas sensibles (plan, rol, creditos, secretos).
+
 ---
 
 *V5: La fabrica construye, lanza, opera y APRENDE. El usuario habla, tu construyes Y operas.*

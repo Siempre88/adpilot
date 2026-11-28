@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser, getMetaConnection } from '@/lib/auth'
 import { createClient } from '@/lib/db/supabase/server'
+import { encryptToken } from '@/lib/security/token-crypto'
 
 const GRAPH_API = 'https://graph.facebook.com/v21.0'
 
@@ -22,6 +23,14 @@ export async function GET() {
   const connection = await getMetaConnection(auth.user.id)
   if (!connection) {
     return NextResponse.json({ status: 'missing', account_id: null, message: 'No hay cuenta conectada' })
+  }
+  if (!connection.access_token) {
+    return NextResponse.json({
+      status: 'expired',
+      account_id: connection.ad_account_id,
+      account_name: connection.account_name,
+      message: 'No se pudo leer el token guardado. Pega un token nuevo.',
+    })
   }
 
   try {
@@ -68,6 +77,9 @@ export async function POST(req: NextRequest) {
     if (!existing) {
       return NextResponse.json({ ok: false, status: 'invalid', message: 'Token y Account ID son requeridos' }, { status: 400 })
     }
+    if (!existing.access_token) {
+      return NextResponse.json({ ok: false, status: 'expired', message: 'No se pudo leer el token guardado. Pega un token nuevo para agregar la cuenta.' }, { status: 401 })
+    }
     token = existing.access_token
   }
 
@@ -97,10 +109,12 @@ export async function POST(req: NextRequest) {
 
     const supabase = await createClient()
     const now = new Date().toISOString()
+    // En la base el token va cifrado (si hay clave configurada en el servidor).
+    const storedToken = encryptToken(token)
     const { error: dbError } = await supabase.from('meta_connections').upsert({
       user_id: auth.user.id,
       ad_account_id: accountId,
-      access_token: token,
+      access_token: storedToken,
       token_status: 'active',
       account_name: accountName,
       connected_at: now,
@@ -135,7 +149,7 @@ export async function POST(req: NextRequest) {
           if (j.error) continue
           await supabase
             .from('meta_connections')
-            .update({ access_token: token, token_status: 'active', expires_at: check.expiresAt })
+            .update({ access_token: encryptToken(token), token_status: 'active', expires_at: check.expiresAt })
             .eq('id', other.id)
         } catch {}
       }

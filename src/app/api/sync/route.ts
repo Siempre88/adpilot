@@ -10,6 +10,9 @@ export async function POST() {
   if (!connection) {
     return NextResponse.json({ ok: false, error: 'No hay cuenta de Meta conectada' }, { status: 400 })
   }
+  if (!connection.access_token) {
+    return NextResponse.json({ ok: false, error: 'No se pudo leer tu token de Meta. Pega uno nuevo en Configuración.' }, { status: 401 })
+  }
 
   // Rate limit
   const rateCheck = await checkSyncRateLimit(auth.user.id)

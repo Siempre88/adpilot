@@ -1,5 +1,11 @@
 import { createClient } from '@/lib/db/supabase/server'
 import { NextResponse } from 'next/server'
+import {
+  decryptToken,
+  encryptToken,
+  isEncryptedToken,
+  isTokenEncryptionEnabled,
+} from '@/lib/security/token-crypto'
 
 export interface AuthUser {
   id: string
@@ -55,5 +61,31 @@ export async function getMetaConnection(userId: string): Promise<MetaConnection 
   if (list.length === 0) return null
 
   const activeId = profile?.active_ad_account_id as string | null | undefined
-  return list.find(c => c.ad_account_id === activeId) ?? list[0]
+  const row = list.find(c => c.ad_account_id === activeId) ?? list[0]
+
+  // access_token viaja en claro SOLO dentro del servidor. En la base va cifrado.
+  const stored = row.access_token
+  try {
+    const plain = decryptToken(stored)
+
+    // Tokens guardados antes de existir la clave: se cifran ahora (todas las
+    // cuentas del usuario, no solo la activa).
+    if (isTokenEncryptionEnabled()) {
+      for (const c of list) {
+        if (!c.access_token || isEncryptedToken(c.access_token)) continue
+        const { error } = await supabase
+          .from('meta_connections')
+          .update({ access_token: encryptToken(c.access_token) })
+          .eq('id', c.id)
+        if (error) console.error('[Auth] No se pudo cifrar el token guardado:', error.message)
+      }
+    }
+
+    return { ...row, access_token: plain }
+  } catch (err) {
+    // Clave ausente o distinta: el token no se puede usar. Se trata como
+    // expirado para que la app pida uno nuevo en vez de fallar sin explicación.
+    console.error('[Auth] Token de Meta ilegible:', err instanceof Error ? err.message : err)
+    return { ...row, access_token: '', token_status: 'expired' }
+  }
 }
