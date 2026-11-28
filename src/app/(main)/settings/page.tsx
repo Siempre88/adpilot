@@ -4,8 +4,9 @@ import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
 import {
   Settings, CheckCircle2, XCircle, AlertTriangle, Loader2,
-  KeyRound, Link2, RefreshCw, Eye, EyeOff, Clock, Target,
+  KeyRound, Link2, RefreshCw, Eye, EyeOff, Clock, Target, Building2, Plus,
 } from 'lucide-react'
+import { notifyAccountChanged, type ConnectedAccount } from '@/shared/components/account-switcher'
 
 type MetaStatus = 'connected' | 'expired' | 'invalid' | 'missing' | null
 
@@ -26,6 +27,13 @@ export default function SettingsPage() {
   const [showToken, setShowToken] = useState(false)
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
 
+  // Cuentas conectadas + cuentas del token que aún no están conectadas
+  const [accounts, setAccounts] = useState<ConnectedAccount[]>([])
+  const [available, setAvailable] = useState<{ account_id: string; name: string }[]>([])
+  const [accountsLoading, setAccountsLoading] = useState(true)
+  const [busyAccount, setBusyAccount] = useState<string | null>(null)
+  const [accountsResult, setAccountsResult] = useState<{ ok: boolean; message: string } | null>(null)
+
   // Objetivos (metas personalizadas que usa el motor de scoring)
   const [goals, setGoals] = useState({ target_cpa: '', target_roas: '', monthly_budget: '' })
   const [goalsLoading, setGoalsLoading] = useState(true)
@@ -43,6 +51,65 @@ export default function SettingsPage() {
       setConnection({ status: 'invalid', account_id: null, message: 'Error al verificar' })
     }
     setLoading(false)
+  }
+
+  async function loadAccounts() {
+    setAccountsLoading(true)
+    try {
+      const res = await fetch('/api/settings/meta/accounts?discover=1')
+      const data = await res.json()
+      if (data.ok) {
+        setAccounts(data.accounts ?? [])
+        setAvailable(data.available ?? [])
+      }
+    } catch {
+      // la sección queda vacía
+    }
+    setAccountsLoading(false)
+  }
+
+  // Cambia la cuenta que se está viendo en toda la app.
+  async function switchAccount(id: string) {
+    setBusyAccount(id)
+    setAccountsResult(null)
+    try {
+      const res = await fetch('/api/settings/meta/accounts', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accountId: id }),
+      })
+      const data = await res.json()
+      if (res.ok && data.ok) {
+        notifyAccountChanged() // el layout remonta esta página con la cuenta nueva
+        return
+      }
+      setAccountsResult({ ok: false, message: data.message || 'No se pudo cambiar de cuenta' })
+    } catch {
+      setAccountsResult({ ok: false, message: 'Error de conexión' })
+    }
+    setBusyAccount(null)
+  }
+
+  // Conecta una cuenta detectada reutilizando el token ya guardado.
+  async function connectAvailable(id: string) {
+    setBusyAccount(id)
+    setAccountsResult(null)
+    try {
+      const res = await fetch('/api/settings/meta', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accountId: id }),
+      })
+      const data = await res.json()
+      if (res.ok && data.ok) {
+        notifyAccountChanged()
+        return
+      }
+      setAccountsResult({ ok: false, message: data.message || 'No se pudo conectar la cuenta' })
+    } catch {
+      setAccountsResult({ ok: false, message: 'Error de conexión' })
+    }
+    setBusyAccount(null)
   }
 
   async function loadGoals() {
@@ -87,11 +154,15 @@ export default function SettingsPage() {
     setSavingGoals(false)
   }
 
-  useEffect(() => { loadStatus(); loadGoals() }, [])
+  useEffect(() => { loadStatus(); loadAccounts(); loadGoals() }, [])
+
+  // Con una cuenta ya conectada el token es opcional: se reutiliza el guardado.
+  const hasAccounts = accounts.length > 0
+  const canSubmit = Boolean(accountId.trim()) && (hasAccounts || Boolean(token.trim()))
 
   async function handleConnect() {
-    if (!token.trim() || !accountId.trim()) {
-      setResult({ ok: false, message: 'Token y Account ID son requeridos' })
+    if (!canSubmit) {
+      setResult({ ok: false, message: hasAccounts ? 'El Account ID es requerido' : 'Token y Account ID son requeridos' })
       return
     }
     setConnecting(true)
@@ -100,14 +171,17 @@ export default function SettingsPage() {
       const res = await fetch('/api/settings/meta', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: token.trim(), accountId: accountId.trim() }),
+        body: JSON.stringify({ token: token.trim() || undefined, accountId: accountId.trim() }),
       })
       const data = await res.json()
       setResult({ ok: data.ok, message: data.message })
       if (data.ok) {
         setToken('')
         setAccountId('')
-        await loadStatus()
+        // La cuenta conectada queda activa: el layout remonta esta página,
+        // el selector y el sync con sus datos.
+        notifyAccountChanged()
+        return
       }
     } catch {
       setResult({ ok: false, message: 'Error de conexión' })
@@ -129,12 +203,12 @@ export default function SettingsPage() {
           <Settings className="h-6 w-6 text-zinc-400" />
           Configuración
         </h1>
-        <p className="mt-0.5 text-xs text-zinc-500">Conecta tu cuenta de Meta Ads</p>
+        <p className="mt-0.5 text-xs text-zinc-500">Conecta y administra tus cuentas de Meta Ads</p>
       </div>
 
       {/* Connection Status */}
       <div className="glass rounded-2xl p-5">
-        <h2 className="mb-4 text-sm font-semibold text-white">Estado de Conexión</h2>
+        <h2 className="mb-4 text-sm font-semibold text-white">Estado de la cuenta activa</h2>
 
         {loading ? (
           <div className="flex items-center gap-2 py-4">
@@ -183,21 +257,103 @@ export default function SettingsPage() {
         ) : null}
       </div>
 
+      {/* Cuentas conectadas */}
+      <div id="cuentas" className="glass scroll-mt-6 rounded-2xl p-5">
+        <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold text-white">
+          <Building2 className="h-4 w-4 text-zinc-400" />
+          Tus cuentas publicitarias
+        </h2>
+        <p className="mb-4 text-xs text-zinc-500">
+          AdPilot muestra una cuenta a la vez. Cámbiala aquí o desde el selector de arriba; los datos de las demás se conservan.
+        </p>
+
+        {accountsLoading ? (
+          <div className="flex items-center gap-2 py-3">
+            <Loader2 className="h-4 w-4 animate-spin text-blue-400" />
+            <span className="text-sm text-zinc-400">Cargando cuentas...</span>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {accounts.length === 0 && (
+              <p className="text-xs text-zinc-500">Aún no hay cuentas conectadas.</p>
+            )}
+
+            {accounts.map(a => (
+              <div key={a.account_id}
+                className={cn('flex items-center justify-between gap-3 rounded-lg border px-4 py-3',
+                  a.is_active ? 'border-blue-400/30 bg-blue-400/[0.06]' : 'border-white/[0.08] bg-white/[0.02]')}>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-white">{a.account_name}</p>
+                  <p className="font-mono text-[10px] text-zinc-500">
+                    {a.account_id}
+                    {a.token_status !== 'active' && <span className="ml-2 font-sans text-amber-400">token expirado</span>}
+                  </p>
+                </div>
+                {a.is_active ? (
+                  <span className="shrink-0 rounded-full bg-blue-400/15 px-2.5 py-1 text-[10px] font-semibold text-blue-300">
+                    Viendo ahora
+                  </span>
+                ) : (
+                  <button onClick={() => switchAccount(a.account_id)} disabled={busyAccount !== null}
+                    className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.12] px-3 py-1.5 text-[11px] font-semibold text-zinc-200 transition-colors hover:bg-white/[0.08] disabled:opacity-50">
+                    {busyAccount === a.account_id && <Loader2 className="h-3 w-3 animate-spin" />}
+                    Ver esta cuenta
+                  </button>
+                )}
+              </div>
+            ))}
+
+            {available.length > 0 && (
+              <div className="pt-3">
+                <p className="mb-2 text-[11px] font-medium text-zinc-400">
+                  Otras cuentas a las que tu token tiene acceso
+                </p>
+                <div className="space-y-2">
+                  {available.map(a => (
+                    <div key={a.account_id}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-white/[0.12] px-4 py-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm text-zinc-200">{a.name}</p>
+                        <p className="font-mono text-[10px] text-zinc-500">{a.account_id}</p>
+                      </div>
+                      <button onClick={() => connectAvailable(a.account_id)} disabled={busyAccount !== null}
+                        className="flex shrink-0 items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-blue-500 disabled:opacity-50">
+                        {busyAccount === a.account_id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
+                        Conectar
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {accountsResult && (
+              <div className={cn('rounded-lg px-3 py-2 text-xs',
+                accountsResult.ok ? 'bg-green-400/10 text-green-400' : 'bg-red-400/10 text-red-400')}>
+                {accountsResult.message}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Connect Form */}
       <div className="glass rounded-2xl p-5">
         <h2 className="mb-1 text-sm font-semibold text-white">
-          {connection?.status === 'connected' ? 'Actualizar conexión' : 'Conectar cuenta de Meta Ads'}
+          {hasAccounts ? 'Agregar cuenta o actualizar token' : 'Conectar cuenta de Meta Ads'}
         </h2>
         <p className="mb-4 text-xs text-zinc-500">
-          {connection?.status === 'connected'
-            ? 'Reemplaza el token si expiró o quieres usar otra cuenta'
+          {hasAccounts
+            ? 'Para agregar otra cuenta basta su Account ID. Pega un token solo si el actual expiró: se actualiza en todas tus cuentas.'
             : 'Ingresa tu Access Token y Ad Account ID para conectar'}
         </p>
 
         <div className="space-y-3">
           {/* Token input */}
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-zinc-400">Access Token</label>
+            <label className="mb-1 block text-[11px] font-medium text-zinc-400">
+              Access Token{hasAccounts && <span className="ml-1 font-normal text-zinc-600">(opcional)</span>}
+            </label>
             <div className="relative">
               <input value={token} onChange={e => setToken(e.target.value)}
                 type={showToken ? 'text' : 'password'}
@@ -234,10 +390,10 @@ export default function SettingsPage() {
           )}
 
           {/* Connect button */}
-          <button onClick={handleConnect} disabled={connecting || !token.trim() || !accountId.trim()}
+          <button onClick={handleConnect} disabled={connecting || !canSubmit}
             className="flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed">
             {connecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
-            {connecting ? 'Conectando...' : connection?.status === 'connected' ? 'Actualizar conexión' : 'Conectar'}
+            {connecting ? 'Conectando...' : hasAccounts ? 'Conectar cuenta' : 'Conectar'}
           </button>
         </div>
       </div>

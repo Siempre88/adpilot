@@ -26,29 +26,34 @@ export async function getAuthUser(): Promise<{ user: AuthUser } | { error: NextR
   return { user: { id: user.id, email: user.email || '' } }
 }
 
-/**
- * Get Meta connection (token + account) for a user.
- * Returns null if no connection exists.
- */
-export async function getMetaConnection(userId: string) {
-  const supabase = await createClient()
-  const { data, error } = await supabase
-    .from('meta_connections')
-    .select('*')
-    .eq('user_id', userId)
-    .order('connected_at', { ascending: false })
-    .limit(1)
-    .single()
+export interface MetaConnection {
+  id: string
+  user_id: string
+  ad_account_id: string
+  access_token: string
+  token_status: string
+  account_name: string | null
+  connected_at: string
+  expires_at: string | null
+}
 
-  if (error || !data) return null
-  return data as {
-    id: string
-    user_id: string
-    ad_account_id: string
-    access_token: string
-    token_status: string
-    account_name: string | null
-    connected_at: string
-    expires_at: string | null
-  }
+/**
+ * Conexión de Meta (token + cuenta) de la cuenta ACTIVA del usuario.
+ * Un usuario puede tener varias cuentas conectadas; la activa es
+ * profiles.active_ad_account_id y, si no hay, la conexión más reciente.
+ * Debe coincidir con public.active_ad_account_id() (migración 006), que es
+ * la que usa RLS para decidir qué datos se ven.
+ */
+export async function getMetaConnection(userId: string): Promise<MetaConnection | null> {
+  const supabase = await createClient()
+  const [{ data: profile }, { data: connections }] = await Promise.all([
+    supabase.from('profiles').select('active_ad_account_id').eq('id', userId).maybeSingle(),
+    supabase.from('meta_connections').select('*').eq('user_id', userId).order('connected_at', { ascending: false }),
+  ])
+
+  const list = (connections ?? []) as MetaConnection[]
+  if (list.length === 0) return null
+
+  const activeId = profile?.active_ad_account_id as string | null | undefined
+  return list.find(c => c.ad_account_id === activeId) ?? list[0]
 }

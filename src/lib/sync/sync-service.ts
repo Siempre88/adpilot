@@ -2,6 +2,10 @@
 // AdPilot — Sync Service
 // Pipeline: Meta → Supabase raw → Metrics Engine → scores/signals/recommendations
 // Idempotente. Concurrency lock. Rate limit. No bloquea UI.
+//
+// Multi-cuenta: todo corre sobre la cuenta ACTIVA del usuario. Las queries
+// filtran por user_id y RLS (migración 006) las acota a esa cuenta, así que el
+// soft-delete, el rate limit y el "último sync" son por cuenta sin filtrar aquí.
 // ─────────────────────────────────────────────────────────────
 
 import { createClient } from '@/lib/db/supabase/server'
@@ -333,12 +337,14 @@ export interface SyncResult {
 export async function fullSync(userId: string, token: string, accountId: string): Promise<SyncResult> {
   const isRunning = await hasActiveSync(userId)
   if (isRunning) return { ok: false, campaigns_synced: 0, insights_synced: 0, error: 'Sync ya en progreso' }
-  if (!acquireLock(userId)) return { ok: false, campaigns_synced: 0, insights_synced: 0, error: 'Sync bloqueada' }
+  // Lock por usuario + cuenta: sincronizar una cuenta no bloquea a las otras.
+  const lockKey = `${userId}:${accountId}`
+  if (!acquireLock(lockKey)) return { ok: false, campaigns_synced: 0, insights_synced: 0, error: 'Sync bloqueada' }
 
   const supabase = await createClient()
   const { data: logEntry } = await supabase
     .from('sync_log')
-    .insert({ user_id: userId, sync_type: 'full', status: 'started' })
+    .insert({ user_id: userId, ad_account_id: accountId, sync_type: 'full', status: 'started' })
     .select('id')
     .single()
   const syncId = logEntry?.id
@@ -361,7 +367,7 @@ export async function fullSync(userId: string, token: string, accountId: string)
         .eq('id', syncId)
     }
 
-    releaseLock(userId)
+    releaseLock(lockKey)
     return {
       ok: true,
       sync_id: syncId,
@@ -382,7 +388,7 @@ export async function fullSync(userId: string, token: string, accountId: string)
         })
         .eq('id', syncId)
     }
-    releaseLock(userId)
+    releaseLock(lockKey)
     return {
       ok: false,
       sync_id: syncId,

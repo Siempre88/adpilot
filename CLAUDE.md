@@ -463,6 +463,17 @@ npm run lint         # ESLint
 - **Fix**: Por familia de evento tomar solo la primera variante presente (`transform.ts`).
 - **Aplicar en**: Cualquier lectura de `actions` / `action_values` de Meta.
 
+### 2026-11-28: Multi-cuenta — el filtro por cuenta activa vive en RLS
+- **Error**: Toda la app leia "la conexion mas reciente" y los datos por `user_id`; conectar
+  una segunda cuenta publicitaria pisaba la primera y el sync desactivaba sus campañas.
+- **Fix**: `profiles.active_ad_account_id` + funcion `public.active_ad_account_id()` +
+  politicas RESTRICTIVE de SELECT (migracion 006). Las queries siguen filtrando por
+  `user_id`; la base las acota a la cuenta activa (campaigns, insights, scores, signals,
+  recommendations, sync_log). `getMetaConnection()` devuelve la conexion de esa cuenta.
+- **Ojo**: si una query "no ve" datos de otra cuenta, es por esas politicas, no un bug.
+  Para leer varias cuentas a la vez hay que cambiar las politicas, no el codigo.
+- **Aplicar en**: Cualquier tabla nueva con datos por campaña (agregarle la politica).
+
 ---
 
 *V5: La fabrica construye, lanza, opera y APRENDE. El usuario habla, tu construyes Y operas.*
