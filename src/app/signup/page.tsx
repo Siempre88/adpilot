@@ -6,6 +6,14 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Zap, Loader2, AlertTriangle, CheckCircle2 } from 'lucide-react'
 
+function translateAuthError(message: string): string {
+  if (/password/i.test(message) && /(6|least|short|weak)/i.test(message)) return 'La contraseña es demasiado corta o débil. Usa al menos 6 caracteres.'
+  if (/invalid.*email|email.*invalid/i.test(message)) return 'Ese correo no parece válido.'
+  if (/rate limit|too many/i.test(message)) return 'Demasiados intentos. Espera un minuto y vuelve a probar.'
+  if (/signups? (not allowed|disabled)/i.test(message)) return 'El registro está desactivado por ahora.'
+  return message
+}
+
 export default function SignupPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -13,6 +21,7 @@ export default function SignupPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
+  const [alreadyRegistered, setAlreadyRegistered] = useState(false)
   const router = useRouter()
 
   async function handleSubmit(e: FormEvent) {
@@ -20,16 +29,28 @@ export default function SignupPage() {
     if (password.length < 6) { setError('La contraseña debe tener al menos 6 caracteres'); return }
     setLoading(true)
     setError(null)
+    setAlreadyRegistered(false)
 
     const supabase = createClient()
-    const { error: authError } = await supabase.auth.signUp({
+    const { data: signUpData, error: authError } = await supabase.auth.signUp({
       email,
       password,
       options: { data: { full_name: fullName } },
     })
 
+    // Correo ya registrado. Supabase lo indica de dos formas según la
+    // configuración: con un error, o devolviendo un usuario sin identidades.
+    const exists =
+      (authError && /already registered|already exists/i.test(authError.message)) ||
+      (!authError && signUpData.user && (signUpData.user.identities?.length ?? 0) === 0)
+    if (exists) {
+      setAlreadyRegistered(true)
+      setLoading(false)
+      return
+    }
+
     if (authError) {
-      setError(authError.message)
+      setError(translateAuthError(authError.message))
       setLoading(false)
       return
     }
@@ -104,6 +125,16 @@ export default function SignupPage() {
             {error && (
               <div className="glass-danger flex items-center gap-2 rounded-xl px-3 py-2.5 text-xs text-red-200">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> {error}
+              </div>
+            )}
+
+            {alreadyRegistered && (
+              <div role="alert" className="rounded-xl border border-blue-400/25 bg-blue-400/10 px-3 py-2.5 text-xs text-blue-100">
+                Ya existe una cuenta con ese correo. No hace falta registrarte de nuevo:{' '}
+                <Link href="/login" className="font-semibold underline underline-offset-2 hover:text-white">
+                  inicia sesión
+                </Link>
+                . Tus cuentas de Meta y tus datos siguen ahí; si el token venció, lo renuevas en Configuración.
               </div>
             )}
 

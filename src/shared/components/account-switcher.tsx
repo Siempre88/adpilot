@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Building2, ChevronDown, Loader2, Plus } from 'lucide-react'
+import { AlertTriangle, Building2, ChevronDown, Loader2, Plus } from 'lucide-react'
+import { daysUntilExpiry, TOKEN_EXPIRY_WARNING_DAYS } from '@/lib/meta/errors'
 
 export interface ConnectedAccount {
   account_id: string
@@ -16,8 +17,25 @@ export interface ConnectedAccount {
 // que el layout remonte la página activa con los datos de la cuenta nueva.
 export const ACCOUNT_CHANGED_EVENT = 'adpilot:account-changed'
 
-export function notifyAccountChanged() {
-  window.dispatchEvent(new Event(ACCOUNT_CHANGED_EVENT))
+export interface AccountChangedDetail {
+  /** true = sincronizar ya (cuenta recién conectada o token nuevo). */
+  sync?: boolean
+}
+
+export function notifyAccountChanged(detail: AccountChangedDetail = {}) {
+  window.dispatchEvent(new CustomEvent<AccountChangedDetail>(ACCOUNT_CHANGED_EVENT, { detail }))
+}
+
+/** Aviso sobre el token de la cuenta activa, o null si no hay nada que avisar. */
+function tokenWarning(account: ConnectedAccount): string | null {
+  if (account.token_status !== 'active') {
+    return 'El token de esta cuenta ya no sirve. Pega uno nuevo.'
+  }
+  const days = daysUntilExpiry(account.expires_at)
+  if (days == null || days > TOKEN_EXPIRY_WARNING_DAYS) return null
+  if (days < 0) return 'El token de esta cuenta venció. Pega uno nuevo.'
+  if (days === 0) return 'El token de esta cuenta vence hoy.'
+  return `El token de esta cuenta vence en ${days} ${days === 1 ? 'día' : 'días'}.`
 }
 
 export function AccountSwitcher() {
@@ -66,10 +84,20 @@ export function AccountSwitcher() {
   if (loading || accounts.length === 0) return null
 
   const active = accounts.find(a => a.is_active) ?? accounts[0]
+  const warning = tokenWarning(active)
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center justify-end gap-2">
       {error && <span className="text-[10px] text-amber-300">{error}</span>}
+
+      {warning && (
+        <Link href="/settings#cuentas" role="alert"
+          className="flex items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-400/10 px-3 py-1.5 text-[11px] text-amber-200 transition-colors hover:bg-amber-400/15">
+          <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" />
+          <span>{warning}</span>
+          <span className="font-semibold underline underline-offset-2">Renovar</span>
+        </Link>
+      )}
 
       <div className="glass relative flex items-center gap-2 rounded-full py-1.5 pl-3 pr-2">
         {switching ? (
@@ -90,7 +118,7 @@ export function AccountSwitcher() {
           {accounts.map(a => (
             <option key={a.account_id} value={a.account_id} className="bg-zinc-900 text-zinc-200">
               {a.account_name}
-              {a.token_status !== 'active' ? ' (token expirado)' : ''}
+              {a.token_status !== 'active' ? ' (token vencido)' : ''}
             </option>
           ))}
         </select>

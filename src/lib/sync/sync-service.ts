@@ -3,17 +3,25 @@
 // Pipeline: Meta → Supabase raw → Metrics Engine → scores/signals/recommendations
 // Idempotente. Concurrency lock. Rate limit. No bloquea UI.
 //
-// Multi-cuenta: todo corre sobre la cuenta ACTIVA del usuario. Las queries
-// filtran por user_id y RLS (migración 006) las acota a esa cuenta, así que el
-// soft-delete, el rate limit y el "último sync" son por cuenta sin filtrar aquí.
+// Multi-cuenta: cada sync corre sobre UNA cuenta publicitaria (userId + accountId).
+//
+// Quién llama:
+//   - El usuario (POST /api/sync): cliente con su sesión; RLS ya acota a su
+//     cuenta activa (migración 006).
+//   - El cron (GET /api/cron/sync): cliente service-role, que SALTA RLS.
+// Por eso TODAS las queries de este archivo filtran la cuenta de forma
+// explícita (ad_account_id, o campaign_id IN campañas-de-la-cuenta). No
+// depender de RLS aquí: con service-role un filtro faltante mezcla cuentas.
 // ─────────────────────────────────────────────────────────────
 
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { createClient } from '@/lib/db/supabase/server'
 import {
   getCampaigns as fetchMetaCampaigns,
   getAccountInsightsDaily,
   type MetaCredentials,
 } from '@/lib/meta/client'
+import { MetaAuthError } from '@/lib/meta/errors'
 import {
   conversionEvent,
   extractConversions,
@@ -30,59 +38,64 @@ import { calculateScore } from '@/lib/scoring/score'
 import { detectSignals } from '@/lib/scoring/signals'
 import { getUserScoringConfig } from '@/lib/scoring/user-config'
 
-// ─── Concurrency Lock ───
+type Db = SupabaseClient
+
+// ─── Concurrency Lock (por usuario + cuenta) ───
 const activeSyncs = new Map<string, number>()
 const LOCK_TTL = 3 * 60 * 1000 // 3 minutes
 
-function acquireLock(userId: string): boolean {
-  const existing = activeSyncs.get(userId)
+function acquireLock(key: string): boolean {
+  const existing = activeSyncs.get(key)
   if (existing && Date.now() - existing < LOCK_TTL) return false
-  activeSyncs.set(userId, Date.now())
+  activeSyncs.set(key, Date.now())
   return true
 }
 
-function releaseLock(userId: string) {
-  activeSyncs.delete(userId)
+function releaseLock(key: string) {
+  activeSyncs.delete(key)
+}
+
+// ─── Helpers ───
+
+const IN_CHUNK = 100
+
+function chunk<T>(items: T[], size: number): T[][] {
+  const out: T[][] = []
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size))
+  return out
 }
 
 // ─── Rate Limit ───
 const RATE_LIMIT = 5 * 60 * 1000
+export const STALE_AFTER = 15 * 60 * 1000
 
-async function checkRateLimit(userId: string): Promise<{ allowed: boolean; waitSeconds?: number }> {
-  const supabase = await createClient()
-  const { data } = await supabase
+async function lastCompletedSync(db: Db, userId: string, accountId?: string): Promise<string | null> {
+  let query = db
     .from('sync_log')
     .select('completed_at')
     .eq('user_id', userId)
     .eq('status', 'completed')
-    .order('completed_at', { ascending: false })
-    .limit(1)
-    .single()
+  if (accountId) query = query.eq('ad_account_id', accountId)
 
-  if (data?.completed_at) {
-    const elapsed = Date.now() - new Date(data.completed_at).getTime()
-    if (elapsed < RATE_LIMIT) {
-      return { allowed: false, waitSeconds: Math.ceil((RATE_LIMIT - elapsed) / 1000) }
-    }
-  }
-  return { allowed: true }
+  const { data } = await query.order('completed_at', { ascending: false }).limit(1).maybeSingle()
+  return (data?.completed_at as string | undefined) ?? null
 }
 
-async function hasActiveSync(userId: string): Promise<boolean> {
-  const supabase = await createClient()
-  const { data } = await supabase
+async function hasActiveSync(db: Db, userId: string, accountId: string): Promise<boolean> {
+  const { data } = await db
     .from('sync_log')
     .select('id, started_at')
     .eq('user_id', userId)
+    .eq('ad_account_id', accountId)
     .eq('status', 'started')
     .order('started_at', { ascending: false })
     .limit(1)
-    .single()
+    .maybeSingle()
 
   if (!data) return false
   const elapsed = Date.now() - new Date(data.started_at).getTime()
   if (elapsed > LOCK_TTL) {
-    await supabase
+    await db
       .from('sync_log')
       .update({ status: 'error', error_message: 'Timeout', completed_at: new Date().toISOString() })
       .eq('id', data.id)
@@ -93,22 +106,21 @@ async function hasActiveSync(userId: string): Promise<boolean> {
 
 // ─── Step 1: Sync raw campaigns from Meta ───
 
-async function syncCampaigns(userId: string, creds: MetaCredentials): Promise<number> {
+async function syncCampaigns(db: Db, userId: string, creds: MetaCredentials): Promise<number> {
   const { accountId } = creds
   const metaCampaigns = await fetchMetaCampaigns(creds)
 
-  const supabase = await createClient()
   const now = new Date().toISOString()
   let synced = 0
 
-  await supabase
+  await db
     .from('ad_accounts')
     .upsert({ id: accountId, user_id: userId, name: accountId, created_at: now }, { onConflict: 'id' })
 
   const metaIds = new Set<string>()
   for (const c of metaCampaigns) {
     metaIds.add(c.id)
-    await supabase.from('campaigns').upsert(
+    await db.from('campaigns').upsert(
       {
         id: c.id,
         ad_account_id: accountId,
@@ -130,18 +142,17 @@ async function syncCampaigns(userId: string, creds: MetaCredentials): Promise<nu
     synced++
   }
 
-  // Soft-delete campaigns no longer in Meta
-  const { data: dbCampaigns } = await supabase
+  // Soft-delete: campañas de ESTA cuenta que ya no están en Meta.
+  const { data: dbCampaigns } = await db
     .from('campaigns')
     .select('id')
     .eq('user_id', userId)
+    .eq('ad_account_id', accountId)
     .eq('is_active', true)
 
-  if (dbCampaigns) {
-    for (const dc of dbCampaigns) {
-      if (!metaIds.has(dc.id)) {
-        await supabase.from('campaigns').update({ is_active: false, last_synced_at: now }).eq('id', dc.id)
-      }
+  for (const dc of dbCampaigns ?? []) {
+    if (!metaIds.has(dc.id)) {
+      await db.from('campaigns').update({ is_active: false, last_synced_at: now }).eq('id', dc.id)
     }
   }
 
@@ -149,12 +160,12 @@ async function syncCampaigns(userId: string, creds: MetaCredentials): Promise<nu
 }
 
 // ─── Step 2: Sync daily insights from Meta ───
-// Una fila REAL por campaña y por día (time_increment=1), últimos 14 días.
+// Una fila REAL por campaña y por día (time_increment=1), últimos 14 días + hoy.
 // Upsert por (campaign_id, date): re-sincronizar corrige el mismo día, no lo duplica.
 
 const UPSERT_CHUNK = 500
 
-async function syncInsights(userId: string, creds: MetaCredentials): Promise<number> {
+async function syncInsights(db: Db, userId: string, creds: MetaCredentials): Promise<number> {
   // Los presets last_Nd de Meta NO incluyen el día en curso. Sin pedir 'today'
   // aparte, una campaña lanzada hoy se sincroniza sin ninguna métrica.
   const [past, today] = await Promise.all([
@@ -164,11 +175,13 @@ async function syncInsights(userId: string, creds: MetaCredentials): Promise<num
   const insights = [...past, ...today]
   if (insights.length === 0) return 0
 
-  const supabase = await createClient()
-
-  // Solo campañas que existen en BD para este usuario (evita fallar por FK
-  // con campañas archivadas/eliminadas que Meta aún reporta en insights).
-  const { data: known } = await supabase.from('campaigns').select('id').eq('user_id', userId)
+  // Solo campañas de esta cuenta que existen en BD (evita fallar por FK con
+  // campañas archivadas/eliminadas que Meta aún reporta en insights).
+  const { data: known } = await db
+    .from('campaigns')
+    .select('id')
+    .eq('user_id', userId)
+    .eq('ad_account_id', creds.accountId)
   const knownIds = new Set((known ?? []).map(c => c.id as string))
 
   const rows = []
@@ -201,11 +214,10 @@ async function syncInsights(userId: string, creds: MetaCredentials): Promise<num
   }
 
   let synced = 0
-  for (let start = 0; start < rows.length; start += UPSERT_CHUNK) {
-    const chunk = rows.slice(start, start + UPSERT_CHUNK)
-    const { error } = await supabase.from('ad_insights_daily').upsert(chunk, { onConflict: 'campaign_id,date' })
+  for (const part of chunk(rows, UPSERT_CHUNK)) {
+    const { error } = await db.from('ad_insights_daily').upsert(part, { onConflict: 'campaign_id,date' })
     if (error) throw new Error(`No se pudieron guardar los insights: ${error.message}`)
-    synced += chunk.length
+    synced += part.length
   }
 
   return synced
@@ -217,10 +229,10 @@ async function syncInsights(userId: string, creds: MetaCredentials): Promise<num
 // Versioned by snapshot_date + is_current flag.
 
 async function runMetricsEngine(
+  db: Db,
   userId: string,
   accountId: string
 ): Promise<{ scores: number; signals: number; recs: number }> {
-  const supabase = await createClient()
   const today = new Date().toISOString().split('T')[0]
   const timeWindow = 'last_7d'
   // Solo días reales recientes: una campaña pausada hace meses no debe
@@ -229,27 +241,33 @@ async function runMetricsEngine(
 
   // Metas de ESTA cuenta (costo máximo por conversión / ROAS). Si no hay, el
   // motor lo sabe (hasUserTargetCPA = false) y no afirma rentabilidad.
-  const config = await getUserScoringConfig(supabase, userId, accountId)
+  const config = await getUserScoringConfig(db, userId, accountId)
 
-  // Mark previous outputs as not current
-  await supabase.from('campaign_scores').update({ is_current: false }).eq('user_id', userId).eq('is_current', true)
-  await supabase.from('campaign_signals').update({ is_current: false }).eq('user_id', userId).eq('is_current', true)
-  await supabase.from('recommendations').update({ is_current: false }).eq('user_id', userId).eq('is_current', true)
-
-  const { data: campaigns } = await supabase
+  // Campañas de esta cuenta (todas: para invalidar; activas: para puntuar).
+  const { data: accountCampaigns } = await db
     .from('campaigns')
-    .select('id, name, status, objective, daily_budget')
+    .select('id, name, status, objective, daily_budget, is_active')
     .eq('user_id', userId)
-    .eq('is_active', true)
+    .eq('ad_account_id', accountId)
 
-  if (!campaigns || campaigns.length === 0) return { scores: 0, signals: 0, recs: 0 }
+  const allIds = (accountCampaigns ?? []).map(c => c.id as string)
+
+  // Mark previous outputs of THIS account as not current
+  for (const ids of chunk(allIds, IN_CHUNK)) {
+    await db.from('campaign_scores').update({ is_current: false }).eq('user_id', userId).eq('is_current', true).in('campaign_id', ids)
+    await db.from('campaign_signals').update({ is_current: false }).eq('user_id', userId).eq('is_current', true).in('campaign_id', ids)
+    await db.from('recommendations').update({ is_current: false }).eq('user_id', userId).eq('is_current', true).in('campaign_id', ids)
+  }
+
+  const campaigns = (accountCampaigns ?? []).filter(c => c.is_active)
+  if (campaigns.length === 0) return { scores: 0, signals: 0, recs: 0 }
 
   let scoresWritten = 0
   let signalsWritten = 0
   let recsWritten = 0
 
   for (const c of campaigns) {
-    const { data: rows } = await supabase
+    const { data: rows } = await db
       .from('ad_insights_daily')
       .select('spend, impressions, clicks, ctr, cpc, cpm, conversions, conversion_value, frequency, reach, landing_page_views, link_clicks, conversion_event')
       .eq('campaign_id', c.id)
@@ -275,7 +293,7 @@ async function runMetricsEngine(
     const result = campaignResult(objective, metrics, event)
 
     // Persist score snapshot
-    const { error: scoreErr } = await supabase.from('campaign_scores').upsert(
+    const { error: scoreErr } = await db.from('campaign_scores').upsert(
       {
         user_id: userId,
         campaign_id: c.id,
@@ -299,7 +317,7 @@ async function runMetricsEngine(
 
     // Persist signals (one row per signal type detected)
     for (const s of signals) {
-      const { error: sigErr } = await supabase.from('campaign_signals').upsert(
+      const { error: sigErr } = await db.from('campaign_signals').upsert(
         {
           user_id: userId,
           campaign_id: c.id,
@@ -320,7 +338,7 @@ async function runMetricsEngine(
     }
 
     // Persist recommendation
-    const { error: recErr } = await supabase.from('recommendations').insert({
+    const { error: recErr } = await db.from('recommendations').insert({
       user_id: userId,
       campaign_id: c.id,
       action: rec.action,
@@ -369,31 +387,45 @@ export interface SyncResult {
   signals_written?: number
   recommendations_written?: number
   error?: string
+  /** El token dejó de servir: la conexión quedó marcada y hay que pegar uno nuevo. */
+  token_problem?: boolean
 }
 
-export async function fullSync(userId: string, token: string, accountId: string): Promise<SyncResult> {
-  const isRunning = await hasActiveSync(userId)
-  if (isRunning) return { ok: false, campaigns_synced: 0, insights_synced: 0, error: 'Sync ya en progreso' }
+export interface SyncOptions {
+  /** Cliente a usar. Por defecto, el de la sesión del usuario. El cron pasa uno service-role. */
+  db?: Db
+}
+
+export async function fullSync(
+  userId: string,
+  token: string,
+  accountId: string,
+  options: SyncOptions = {}
+): Promise<SyncResult> {
+  const db = options.db ?? (await createClient())
+  const busy = 'Ya hay una sincronización en curso para esta cuenta'
+
+  const isRunning = await hasActiveSync(db, userId, accountId)
+  if (isRunning) return { ok: false, campaigns_synced: 0, insights_synced: 0, error: busy }
   // Lock por usuario + cuenta: sincronizar una cuenta no bloquea a las otras.
   const lockKey = `${userId}:${accountId}`
-  if (!acquireLock(lockKey)) return { ok: false, campaigns_synced: 0, insights_synced: 0, error: 'Sync bloqueada' }
+  if (!acquireLock(lockKey)) return { ok: false, campaigns_synced: 0, insights_synced: 0, error: busy }
 
-  const supabase = await createClient()
-  const { data: logEntry } = await supabase
+  const { data: logEntry } = await db
     .from('sync_log')
     .insert({ user_id: userId, ad_account_id: accountId, sync_type: 'full', status: 'started' })
     .select('id')
     .single()
-  const syncId = logEntry?.id
+  const syncId = logEntry?.id as string | undefined
 
   try {
     const creds: MetaCredentials = { token, accountId }
-    const campaignsSynced = await syncCampaigns(userId, creds)
-    const insightsSynced = await syncInsights(userId, creds)
-    const engine = await runMetricsEngine(userId, accountId)
+    const campaignsSynced = await syncCampaigns(db, userId, creds)
+    const insightsSynced = await syncInsights(db, userId, creds)
+    const engine = await runMetricsEngine(db, userId, accountId)
 
     if (syncId) {
-      await supabase
+      await db
         .from('sync_log')
         .update({
           status: 'completed',
@@ -415,14 +447,23 @@ export async function fullSync(userId: string, token: string, accountId: string)
       recommendations_written: engine.recs,
     }
   } catch (err) {
+    const message = err instanceof Error ? err.message : 'No se pudo sincronizar'
+    const tokenProblem = err instanceof MetaAuthError
+
+    // Token muerto: se marca la conexión para que la app lo diga en vez de
+    // seguir intentando con un token que ya no sirve.
+    if (tokenProblem) {
+      await db
+        .from('meta_connections')
+        .update({ token_status: (err as MetaAuthError).status })
+        .eq('user_id', userId)
+        .eq('ad_account_id', accountId)
+    }
+
     if (syncId) {
-      await supabase
+      await db
         .from('sync_log')
-        .update({
-          status: 'error',
-          error_message: err instanceof Error ? err.message : 'Unknown error',
-          completed_at: new Date().toISOString(),
-        })
+        .update({ status: 'error', error_message: message, completed_at: new Date().toISOString() })
         .eq('id', syncId)
     }
     releaseLock(lockKey)
@@ -431,35 +472,54 @@ export async function fullSync(userId: string, token: string, accountId: string)
       sync_id: syncId,
       campaigns_synced: 0,
       insights_synced: 0,
-      error: err instanceof Error ? err.message : 'Sync failed',
+      error: message,
+      token_problem: tokenProblem,
     }
   }
 }
 
-export async function getSyncStatus(userId: string): Promise<{ last_sync: string | null; stale: boolean; syncing: boolean }> {
-  const supabase = await createClient()
+// ─── Public: estado y rate limit (rutas del usuario; RLS acota a la cuenta activa) ───
 
-  const { data: running } = await supabase
+export async function getSyncStatus(
+  userId: string
+): Promise<{ last_sync: string | null; stale: boolean; syncing: boolean; last_error: string | null }> {
+  const db = await createClient()
+
+  const { data: recent } = await db
     .from('sync_log')
-    .select('id')
+    .select('status, error_message, started_at')
     .eq('user_id', userId)
-    .eq('status', 'started')
+    .order('started_at', { ascending: false })
     .limit(1)
+    .maybeSingle()
 
-  const { data: last } = await supabase
-    .from('sync_log')
-    .select('completed_at')
-    .eq('user_id', userId)
-    .eq('status', 'completed')
-    .order('completed_at', { ascending: false })
-    .limit(1)
-    .single()
+  const lastSync = await lastCompletedSync(db, userId)
+  const syncing =
+    recent?.status === 'started' && Date.now() - new Date(recent.started_at as string).getTime() < LOCK_TTL
+  const stale = !lastSync || Date.now() - new Date(lastSync).getTime() > STALE_AFTER
 
-  const lastSync = last?.completed_at || null
-  const stale = !lastSync || Date.now() - new Date(lastSync).getTime() > 15 * 60 * 1000
-  return { last_sync: lastSync, stale, syncing: (running?.length || 0) > 0 }
+  return {
+    last_sync: lastSync,
+    stale,
+    syncing,
+    // Solo si el intento MÁS RECIENTE falló (un sync posterior exitoso lo borra).
+    last_error: recent?.status === 'error' ? ((recent.error_message as string | null) ?? 'Error al sincronizar') : null,
+  }
 }
 
 export async function checkSyncRateLimit(userId: string): Promise<{ allowed: boolean; waitSeconds?: number }> {
-  return checkRateLimit(userId)
+  const db = await createClient()
+  const last = await lastCompletedSync(db, userId)
+  if (last) {
+    const elapsed = Date.now() - new Date(last).getTime()
+    if (elapsed < RATE_LIMIT) {
+      return { allowed: false, waitSeconds: Math.ceil((RATE_LIMIT - elapsed) / 1000) }
+    }
+  }
+  return { allowed: true }
+}
+
+/** Para el cron: última sincronización completada de una cuenta concreta. */
+export async function lastSyncOfAccount(db: Db, userId: string, accountId: string): Promise<string | null> {
+  return lastCompletedSync(db, userId, accountId)
 }

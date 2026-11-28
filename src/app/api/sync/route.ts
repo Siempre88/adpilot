@@ -19,10 +19,11 @@ export async function POST() {
   if (!rateCheck.allowed) {
     return NextResponse.json({
       ok: false,
-      error: `Espera ${rateCheck.waitSeconds} segundos antes de sincronizar de nuevo`,
+      rate_limited: true,
+      error: `Acabas de sincronizar. Podrás volver a hacerlo en ${rateCheck.waitSeconds} segundos.`,
     }, { status: 429 })
   }
 
   const result = await fullSync(auth.user.id, connection.access_token, connection.ad_account_id)
-  return NextResponse.json(result, { status: result.ok ? 200 : 500 })
+  return NextResponse.json(result, { status: result.ok ? 200 : result.token_problem ? 401 : 500 })
 }

@@ -495,6 +495,17 @@ npm run lint         # ESLint
   `GRANT UPDATE` o el update falla con "permission denied".
 - **Aplicar en**: Toda tabla con columnas sensibles (plan, rol, creditos, secretos).
 
+### 2026-11-28: El sync corre con sesion O con service-role: filtros de cuenta explicitos
+- **Contexto**: `/api/cron/sync` (Vercel Cron, `vercel.json`) sincroniza todas las cuentas con
+  el cliente service-role (`lib/db/supabase/admin.ts`), que salta RLS.
+- **Regla**: en `sync-service.ts` toda query filtra `user_id` + cuenta de forma explicita
+  (`ad_account_id`, o `campaign_id IN` campañas de la cuenta). Un filtro faltante no se nota
+  con sesion de usuario (RLS lo tapa) pero con service-role mezcla cuentas y usuarios.
+- **Errores de Meta**: nunca mostrar el mensaje crudo en ingles. `lib/meta/errors.ts`
+  (`explainMetaError`) lo traduce a "que paso + que hacer"; un 190/102 marca la conexion
+  como expirada (`MetaAuthError`).
+- **Aplicar en**: Cualquier tarea sin sesion (cron, webhooks) y toda llamada nueva a Graph API.
+
 ---
 
 *V5: La fabrica construye, lanza, opera y APRENDE. El usuario habla, tu construyes Y operas.*

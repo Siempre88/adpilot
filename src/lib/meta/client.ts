@@ -6,7 +6,10 @@
 // requests comparten la misma instancia y un usuario terminaría leyendo
 // la cuenta de otro.
 
+import { explainMetaError, MetaAuthError, type GraphError } from './errors'
 import type { DatePreset, MetaCampaign, MetaInsight } from './types'
+
+export { MetaAuthError }
 
 const GRAPH_API_VERSION = 'v21.0'
 const GRAPH_API_BASE = `https://graph.facebook.com/${GRAPH_API_VERSION}`
@@ -15,21 +18,6 @@ const MAX_PAGES = 20
 export interface MetaCredentials {
   token: string
   accountId: string
-}
-
-export class MetaAuthError extends Error {
-  status: 'expired' | 'invalid'
-  constructor(message: string, status: 'expired' | 'invalid') {
-    super(message)
-    this.name = 'MetaAuthError'
-    this.status = status
-  }
-}
-
-interface GraphError {
-  message: string
-  code?: number
-  error_subcode?: number
 }
 
 interface GraphPage<T> {
@@ -44,14 +32,13 @@ function assertCredentials(creds: MetaCredentials): void {
   }
 }
 
+// El mensaje que se lanza ya va en español y dice qué hacer (ver errors.ts).
+// El original de Meta queda solo en el log del servidor.
 function throwGraphError(error: GraphError): never {
   console.error('[Meta Ads API Error]', { code: error.code, subcode: error.error_subcode, message: error.message })
-  if (error.code === 190 || error.code === 102) {
-    const sub = error.error_subcode
-    const status: 'expired' | 'invalid' = sub === 463 || sub === 467 || sub === 460 ? 'expired' : 'invalid'
-    throw new MetaAuthError(error.message, status)
-  }
-  throw new Error(`Meta API: ${error.message}`)
+  const explained = explainMetaError(error)
+  if (explained.tokenStatus) throw new MetaAuthError(explained.message, explained.tokenStatus)
+  throw new Error(explained.message)
 }
 
 async function fetchPage<T>(url: string): Promise<GraphPage<T>> {

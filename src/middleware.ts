@@ -1,7 +1,8 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
-const PUBLIC_ROUTES = ['/login', '/signup', '/api/health']
+// /api/cron/* no usa sesión: se autentica con CRON_SECRET dentro de la ruta.
+const PUBLIC_ROUTES = ['/login', '/signup', '/api/health', '/api/cron']
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl

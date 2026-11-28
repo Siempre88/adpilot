@@ -103,7 +103,7 @@ export default function SettingsPage() {
       })
       const data = await res.json()
       if (res.ok && data.ok) {
-        notifyAccountChanged()
+        notifyAccountChanged({ sync: true }) // cuenta nueva: traer sus campañas ya
         return
       }
       setAccountsResult({ ok: false, message: data.message || 'No se pudo conectar la cuenta' })
@@ -185,9 +185,9 @@ export default function SettingsPage() {
       if (data.ok) {
         setToken('')
         setAccountId('')
-        // La cuenta conectada queda activa: el layout remonta esta página,
-        // el selector y el sync con sus datos.
-        notifyAccountChanged()
+        // La cuenta conectada queda activa: el layout remonta esta página y el
+        // selector, y sincroniza de inmediato (cuenta o token nuevos).
+        notifyAccountChanged({ sync: true })
         return
       }
     } catch {
@@ -475,9 +475,11 @@ export default function SettingsPage() {
       <div className="glass rounded-2xl p-5">
         <h2 className="mb-3 text-sm font-semibold text-white">Información</h2>
         <div className="space-y-2 text-xs text-zinc-400">
-          <p>• El token de Graph API Explorer expira en ~1 hora</p>
-          <p>• Para un token estable, usa un System User Token (no expira)</p>
-          <p>• Tu token nunca se envía al navegador — solo se usa en el backend</p>
+          <p>• El token del Graph API Explorer dura cerca de 1 hora; uno de larga duración, unos 60 días</p>
+          <p>• Para no renovarlo nunca, usa un token de usuario del sistema (System User) de tu Business Manager</p>
+          <p>• AdPilot te avisa arriba cuando al token le quedan 7 días o menos</p>
+          <p>• Tu token nunca se envía al navegador: solo se usa en el servidor</p>
+          <p>• Los datos se sincronizan al abrir la app y, si está configurado, una vez al día de forma automática</p>
           <p>• Permisos necesarios: <code className="rounded bg-zinc-800 px-1 text-[10px]">ads_read</code></p>
         </div>
       </div>

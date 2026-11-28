@@ -1,19 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthUser, getMetaConnection } from '@/lib/auth'
 import { createClient } from '@/lib/db/supabase/server'
+import { explainMetaError } from '@/lib/meta/errors'
+import { debugToken, exchangeForLongLivedToken } from '@/lib/meta/token'
 import { encryptToken } from '@/lib/security/token-crypto'
 
 const GRAPH_API = 'https://graph.facebook.com/v21.0'
-
-async function debugToken(token: string): Promise<{ valid: boolean; error?: string; expiresAt: string | null }> {
-  const res = await fetch(`${GRAPH_API}/debug_token?input_token=${token}&access_token=${token}`, { cache: 'no-store' })
-  const json = await res.json()
-  if (json.error) return { valid: false, error: json.error.message, expiresAt: null }
-  return {
-    valid: Boolean(json.data?.is_valid),
-    expiresAt: json.data?.expires_at ? new Date(json.data.expires_at * 1000).toISOString() : null,
-  }
-}
 
 // GET — estado de la conexión de la cuenta ACTIVA
 export async function GET() {
@@ -36,9 +28,15 @@ export async function GET() {
   try {
     const check = await debugToken(connection.access_token)
     if (!check.valid) {
+      const status = check.tokenStatus ?? 'expired'
       const supabase = await createClient()
-      await supabase.from('meta_connections').update({ token_status: 'expired' }).eq('id', connection.id)
-      return NextResponse.json({ status: 'expired', account_id: connection.ad_account_id, account_name: connection.account_name, message: 'Token expirado' })
+      await supabase.from('meta_connections').update({ token_status: status }).eq('id', connection.id)
+      return NextResponse.json({
+        status,
+        account_id: connection.ad_account_id,
+        account_name: connection.account_name,
+        message: check.message ?? 'Tu token de Meta venció. Genera un token nuevo y pégalo abajo.',
+      })
     }
 
     return NextResponse.json({
@@ -84,20 +82,35 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const check = await debugToken(token)
-    if (check.error) {
-      return NextResponse.json({ ok: false, status: 'invalid', message: `Token inválido: ${check.error}` }, { status: 401 })
-    }
+    let check = await debugToken(token)
     if (!check.valid) {
-      const message = tokenIsNew ? 'Token expirado' : 'El token guardado expiró. Pega un token nuevo para agregar la cuenta.'
-      return NextResponse.json({ ok: false, status: 'expired', message }, { status: 401 })
+      const message = tokenIsNew
+        ? (check.message ?? 'Ese token no es válido.')
+        : 'El token guardado ya no sirve. Pega un token nuevo para agregar la cuenta.'
+      return NextResponse.json({ ok: false, status: check.tokenStatus ?? 'invalid', message }, { status: 401 })
+    }
+
+    // Token recién pegado: se intenta canjear por uno de larga duración (~60 días).
+    // Solo funciona si META_APP_ID/SECRET están configurados y el token es de esa app;
+    // si no, se sigue con el token tal cual.
+    let exchanged = false
+    if (tokenIsNew) {
+      const longLived = await exchangeForLongLivedToken(token)
+      if (longLived && longLived !== token) {
+        const longCheck = await debugToken(longLived)
+        if (longCheck.valid) {
+          token = longLived
+          check = longCheck
+          exchanged = true
+        }
+      }
     }
 
     // ¿El token puede leer esta cuenta?
     const accRes = await fetch(`${GRAPH_API}/${accountId}/campaigns?fields=id&limit=1&access_token=${token}`, { cache: 'no-store' })
     const accJson = await accRes.json()
     if (accJson.error) {
-      return NextResponse.json({ ok: false, status: 'invalid', message: `No se puede acceder a la cuenta: ${accJson.error.message}` }, { status: 403 })
+      return NextResponse.json({ ok: false, status: 'invalid', message: explainMetaError(accJson.error).message }, { status: 403 })
     }
 
     let accountName = accountId
@@ -161,7 +174,9 @@ export async function POST(req: NextRequest) {
       account_id: accountId,
       account_name: accountName,
       expires: check.expiresAt,
-      message: `Cuenta ${accountName} conectada`,
+      message: exchanged
+        ? `Cuenta ${accountName} conectada. El token se extendió a larga duración.`
+        : `Cuenta ${accountName} conectada`,
     })
   } catch {
     return NextResponse.json({ ok: false, status: 'invalid', message: 'Error al conectar' }, { status: 500 })

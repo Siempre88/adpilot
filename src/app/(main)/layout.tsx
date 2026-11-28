@@ -4,7 +4,11 @@ import { useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { PlanProvider } from '@/shared/lib/plan-context'
 import { SyncStatus } from '@/shared/components/sync-status'
-import { AccountSwitcher, ACCOUNT_CHANGED_EVENT } from '@/shared/components/account-switcher'
+import {
+  AccountSwitcher,
+  ACCOUNT_CHANGED_EVENT,
+  type AccountChangedDetail,
+} from '@/shared/components/account-switcher'
 
 // Sidebar uses usePathname + usePlan (client-only hooks)
 // Loading it with ssr:false prevents hydration mismatch
@@ -21,13 +25,18 @@ export default function MainLayout({
   // Las páginas cargan sus datos con fetch en useEffect, así que para
   // refrescarlas se remontan cambiando la key:
   //  - dataVersion: tras un sync exitoso (solo la página).
-  //  - accountVersion: al cambiar/conectar cuenta (página + selector + sync,
-  //    para que SyncStatus sincronice la cuenta nueva si está desactualizada).
+  //  - account.version: al cambiar/conectar cuenta (página + selector + sync).
+  //    Si la cuenta se acaba de conectar o cambió el token, forceSync obliga a
+  //    sincronizar ya; si solo se cambió de cuenta, SyncStatus sincroniza solo
+  //    cuando los datos de esa cuenta están viejos.
   const [dataVersion, setDataVersion] = useState(0)
-  const [accountVersion, setAccountVersion] = useState(0)
+  const [account, setAccount] = useState({ version: 0, forceSync: false })
 
   useEffect(() => {
-    const onAccountChanged = () => setAccountVersion(v => v + 1)
+    const onAccountChanged = (event: Event) => {
+      const detail = (event as CustomEvent<AccountChangedDetail>).detail
+      setAccount(prev => ({ version: prev.version + 1, forceSync: Boolean(detail?.sync) }))
+    }
     window.addEventListener(ACCOUNT_CHANGED_EVENT, onAccountChanged)
     return () => window.removeEventListener(ACCOUNT_CHANGED_EVENT, onAccountChanged)
   }, [])
@@ -38,11 +47,11 @@ export default function MainLayout({
         <Sidebar />
         <main className="flex-1 min-w-0">
           <div className="mx-auto max-w-7xl px-6 py-8">
-            <div key={`bar-${accountVersion}`} className="mb-4 flex flex-wrap items-center justify-end gap-2">
+            <div key={`bar-${account.version}`} className="mb-4 flex flex-wrap items-center justify-end gap-2">
               <AccountSwitcher />
-              <SyncStatus onSyncComplete={() => setDataVersion(v => v + 1)} />
+              <SyncStatus forceOnMount={account.forceSync} onSyncComplete={() => setDataVersion(v => v + 1)} />
             </div>
-            <div key={`page-${accountVersion}-${dataVersion}`}>{children}</div>
+            <div key={`page-${account.version}-${dataVersion}`}>{children}</div>
           </div>
         </main>
       </div>
