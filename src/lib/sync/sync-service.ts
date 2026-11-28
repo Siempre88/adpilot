@@ -143,7 +143,13 @@ async function syncCampaigns(userId: string, creds: MetaCredentials): Promise<nu
 const UPSERT_CHUNK = 500
 
 async function syncInsights(userId: string, creds: MetaCredentials): Promise<number> {
-  const insights = await getAccountInsightsDaily(creds, 'last_14d')
+  // Los presets last_Nd de Meta NO incluyen el día en curso. Sin pedir 'today'
+  // aparte, una campaña lanzada hoy se sincroniza sin ninguna métrica.
+  const [past, today] = await Promise.all([
+    getAccountInsightsDaily(creds, 'last_14d'),
+    getAccountInsightsDaily(creds, 'today'),
+  ])
+  const insights = [...past, ...today]
   if (insights.length === 0) return 0
 
   const supabase = await createClient()

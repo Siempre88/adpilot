@@ -117,8 +117,18 @@ export async function getCampaignsFromDB(userId: string): Promise<CampaignWithMe
     }
   })
 
-  // Sort by score desc as a sensible default
-  out.sort((a, b) => b.score - a.score)
+  // Orden por defecto: score, luego gasto, luego la más reciente en Meta.
+  // Sin los desempates, las campañas sin datos quedaban en orden alfabético
+  // y una campaña recién lanzada se perdía al fondo de la lista.
+  const metaCreatedById = new Map(
+    campaigns.map(c => [c.id as string, c.meta_created_at ? new Date(c.meta_created_at).getTime() : 0])
+  )
+  out.sort(
+    (a, b) =>
+      b.score - a.score ||
+      b.total_spend - a.total_spend ||
+      (metaCreatedById.get(b.id) ?? 0) - (metaCreatedById.get(a.id) ?? 0)
+  )
   return out
 }
 
