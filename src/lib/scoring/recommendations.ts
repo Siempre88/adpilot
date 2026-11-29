@@ -45,10 +45,12 @@ const SIGNAL_TO_ACTION: Record<SignalType, RecommendationAction> = {
   overspend: 'REDUCE_BUDGET',
   underspend: 'SCALE',
   ready_to_scale: 'SCALE',
+  no_delivery: 'CHECK_DELIVERY',
 }
 
 const SIGNAL_PRIORITY: Record<SignalType, number> = {
-  zombie_campaign: 0,         // máxima
+  no_delivery: -1,            // si no entrega, lo demás es secundario
+  zombie_campaign: 0,
   landing_problem: 1,
   creative_fatigue: 2,
   high_cpa: 3,
@@ -86,20 +88,27 @@ export function recommendationFromSignals(
     return defaultRecommendation(classification, metrics, score, context)
   }
 
-  const winner = pickPrimarySignal(signals)
+  // Sin entrega manda sobre cualquier otra señal, sea cual sea su severidad:
+  // no tiene sentido pausar, escalar ni cambiar creativo de algo que no corre.
+  const winner = signals.find(s => s.type === 'no_delivery') ?? pickPrimarySignal(signals)
   const action = SIGNAL_TO_ACTION[winner.type]
   const sourceTypes = signals.map(s => s.type)
 
   // Si hay conversiones pero no hay meta de costo, se dice siempre cuánto
   // cuesta cada una: es el dato que decide si la campaña gana o pierde.
   const config = context.config ?? DEFAULT_CONFIG
-  const costNote = profitabilityUnknown(metrics, config, context.objective ?? 'unknown')
-    ? ` Hoy cada conversión cuesta ${money(config, metrics.cpa)}; define tu costo máximo en Configuración para saber si es rentable.`
+  const costNote = winner.type !== 'no_delivery' && profitabilityUnknown(metrics, config, context.objective ?? 'unknown')
+    ?` Hoy cada conversión cuesta ${money(config, metrics.cpa)}; define tu costo máximo en Configuración para saber si es rentable.`
     : ''
 
   return {
     action,
-    reason: winner.explanation + costNote + revenueNote(metrics, config, winner.explanation),
+    reason:
+      winner.explanation +
+      costNote +
+      (winner.type === 'no_delivery'
+        ? beforeStoppingNote(metrics, config)
+        : revenueNote(metrics, config, winner.explanation)),
     expectedImpact: {
       type: winner.impact_type,
       value: winner.impact_value,
@@ -157,6 +166,16 @@ function revenueNote(m: MetricSet, config: ScoringConfig, alreadySaid = ''): str
   // Si la frase principal ya cita el ROAS, solo se agrega de dónde sale.
   if (alreadySaid.includes('ROAS')) return ` Valor por conversión según tu píxel: ${perConversion}.`
   return ` Según tu píxel: ROAS ${m.roas.toFixed(1)}x, con un valor de ${perConversion} por conversión.`
+}
+
+// Para "sin entrega": cómo iba la campaña antes de detenerse, para que el
+// usuario sepa si vale la pena reactivarla.
+function beforeStoppingNote(m: MetricSet, config: ScoringConfig): string {
+  if (m.conversions === 0) return ''
+  if (m.hasRevenue) {
+    return ` Antes de detenerse iba con ROAS ${m.roas.toFixed(1)}x (valor por conversión según tu píxel: ${money(config, m.revenue / m.conversions)}).`
+  }
+  return ` Antes de detenerse llevaba ${m.conversions} conversiones a ${money(config, m.cpa)} cada una.`
 }
 
 function pickPrimarySignal(signals: Signal[]): Signal {
@@ -268,10 +287,12 @@ const ACTION_LABELS: Record<RecommendationAction, string> = {
   REDUCE_BUDGET: 'Reducir presupuesto',
   MONITOR: 'Vigilar',
   WAIT: 'Esperar',
+  CHECK_DELIVERY: 'Revisar entrega',
 }
 
 function signalToDecisionType(t: SignalType): DecisionType {
   switch (t) {
+    case 'no_delivery':         return 'PAUSE'  // el tipo más cercano de los existentes
     case 'zombie_campaign':     return 'PAUSE'
     case 'overspend':           return 'REDUCE_BUDGET'
     case 'ready_to_scale':      return 'SCALE'
@@ -317,6 +338,7 @@ function toCampaignRecommendation(rec: Recommendation, metrics: MetricSet): Camp
 }
 
 function explanationHeadline(action: RecommendationAction, sources: SignalType[]): string {
+  if (sources.includes('no_delivery'))         return 'La campaña dejó de entregar'
   if (sources.includes('zombie_campaign'))     return 'Gasto sin retorno'
   if (sources.includes('landing_problem'))     return 'Problema en la landing'
   if (sources.includes('creative_fatigue'))    return 'Fatiga creativa detectada'
@@ -512,6 +534,7 @@ const effortMap: Record<RecommendationAction, EffortLevel> = {
   FIX_LANDING: 'high',
   MONITOR: 'low',
   WAIT: 'low',
+  CHECK_DELIVERY: 'medium',
 }
 
 const shortInstructions: Record<RecommendationAction, string> = {
@@ -523,6 +546,7 @@ const shortInstructions: Record<RecommendationAction, string> = {
   FIX_LANDING: 'Revisa la landing: oferta, claridad, velocidad',
   MONITOR: 'Solo observar, sin tocar nada',
   WAIT: 'Dejar correr, aún no hay suficientes datos',
+  CHECK_DELIVERY: 'Revisa en Ads Manager por qué dejó de entregar',
 }
 
 const effortMinutes: Record<EffortLevel, number> = { low: 2, medium: 10, high: 20 }

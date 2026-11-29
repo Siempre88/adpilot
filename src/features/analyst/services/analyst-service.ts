@@ -106,19 +106,19 @@ function buildTools(userId: string) {
     getRecommendations: {
       description: 'Recomendaciones activas (qué hacer, sobre qué campaña, con cuánto impacto). Úsala para "qué debería hacer", "qué pausar", "qué escalar".',
       parameters: z.object({
-        onlyAction: z.enum(['PAUSE', 'SCALE', 'REVIEW_CREATIVE', 'REVIEW_TARGETING', 'FIX_LANDING', 'REDUCE_BUDGET', 'MONITOR', 'WAIT']).optional(),
+        onlyAction: z.enum(['PAUSE', 'SCALE', 'REVIEW_CREATIVE', 'REVIEW_TARGETING', 'FIX_LANDING', 'REDUCE_BUDGET', 'MONITOR', 'WAIT', 'CHECK_DELIVERY']).optional(),
         limit: z.number().int().positive().max(30).default(10),
       }),
       execute: async ({ onlyAction, limit }: { onlyAction?: string; limit: number }) =>
         getRecommendations(userId, { onlyAction, limit }),
     },
     getSignals: {
-      description: 'Señales determinísticas detectadas (zombie_campaign, creative_fatigue, high_cpa, low_ctr, ready_to_scale, landing_problem, audience_saturation, overspend, underspend, learning_limited). Úsala para "por qué", "qué problema tiene", "qué se está fatigando".',
+      description: 'Señales determinísticas detectadas (zombie_campaign, creative_fatigue, high_cpa, low_ctr, ready_to_scale, landing_problem, audience_saturation, overspend, underspend, learning_limited, no_delivery = campaña activa que dejó de entregar). Úsala para "por qué", "qué problema tiene", "qué se está fatigando".',
       parameters: z.object({
         onlyType: z.enum([
           'creative_fatigue', 'zombie_campaign', 'high_cpa', 'low_ctr',
           'ready_to_scale', 'landing_problem', 'audience_saturation',
-          'overspend', 'underspend', 'learning_limited',
+          'overspend', 'underspend', 'learning_limited', 'no_delivery',
         ]).optional(),
         limit: z.number().int().positive().max(50).default(20),
       }),

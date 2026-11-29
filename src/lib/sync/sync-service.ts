@@ -40,6 +40,7 @@ import { detectSignals } from '@/lib/scoring/signals'
 import { getUserScoringConfig } from '@/lib/scoring/user-config'
 import { withCurrency } from '@/lib/scoring/config'
 import { getAccountCurrency } from '@/lib/account-currency'
+import { deliveryInfo, todayInTimezone } from '@/lib/scoring/delivery'
 
 type Db = SupabaseClient
 
@@ -262,9 +263,13 @@ async function runMetricsEngine(
   // Campañas de esta cuenta (todas: para invalidar; activas: para puntuar).
   const { data: accountCampaigns } = await db
     .from('campaigns')
-    .select('id, name, status, objective, daily_budget, is_active')
+    .select('id, name, status, objective, daily_budget, is_active, delivery_status')
     .eq('user_id', userId)
     .eq('ad_account_id', accountId)
+
+  // "Hoy" según la zona horaria de la cuenta: los días de Meta se cortan ahí.
+  const { data: accountRow } = await db.from('ad_accounts').select('timezone').eq('id', accountId).maybeSingle()
+  const accountToday = todayInTimezone(accountRow?.timezone as string | null | undefined)
 
   const allIds = (accountCampaigns ?? []).map(c => c.id as string)
 
@@ -285,7 +290,7 @@ async function runMetricsEngine(
   for (const c of campaigns) {
     const { data: rows } = await db
       .from('ad_insights_daily')
-      .select('spend, impressions, clicks, ctr, cpc, cpm, conversions, conversion_value, frequency, reach, landing_page_views, link_clicks, conversion_event')
+      .select('date, spend, impressions, clicks, ctr, cpc, cpm, conversions, conversion_value, frequency, reach, landing_page_views, link_clicks, conversion_event')
       .eq('campaign_id', c.id)
       .gte('date', cutoff)
       .order('date', { ascending: false })
@@ -303,7 +308,14 @@ async function runMetricsEngine(
       profitabilityUnknown: unknownProfit,
       moneyScale: config.moneyScale,
     })
-    const signals = detectSignals({ metrics, classification, score, config, objective })
+    // ¿Sigue entregando? Meta no manda fila de un día sin impresiones, así que
+    // se mide el hueco entre el último día con entrega y hoy.
+    const delivery = deliveryInfo(
+      rows as { date: string; impressions: number; spend: number }[],
+      accountToday,
+      c.delivery_status as string | null
+    )
+    const signals = detectSignals({ metrics, classification, score, config, objective, delivery })
     const rec = recommendationFromSignals(signals, classification, metrics, score, {
       objective,
       config,
@@ -328,6 +340,8 @@ async function runMetricsEngine(
           conversionEvent: event,
           result,
           profitabilityUnknown: unknownProfit,
+          lastDeliveryDate: delivery.lastDeliveryDate,
+          idleDays: delivery.idleDays,
         } as unknown as Record<string, unknown>,
         is_current: true,
       },
@@ -393,6 +407,7 @@ const actionLabels: Record<string, string> = {
   REDUCE_BUDGET: 'Reducir presupuesto',
   MONITOR: 'Vigilar',
   WAIT: 'Esperar',
+  CHECK_DELIVERY: 'Revisar entrega',
 }
 const actionLabel = (a: string) => actionLabels[a] ?? a
 

@@ -47,6 +47,7 @@ const SIGNAL_LABEL: Record<SignalType, string> = {
   overspend: 'Gasto desproporcionado',
   underspend: 'Gasto bajo',
   learning_limited: 'Aprendizaje limitado',
+  no_delivery: 'Sin entrega',
 }
 
 // ─── 1) Bootstrap: lista priorizada de campañas creativamente accionables ───

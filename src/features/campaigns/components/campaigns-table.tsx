@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { cn, formatCurrency, formatMoney, formatPercent } from '@/lib/utils'
 import {
   ArrowUpDown, Loader2, TrendingUp, Pause, Eye, Palette, Target, Clock,
-  Filter, TrendingDown, ExternalLink, Info,
+  Filter, TrendingDown, ExternalLink, Info, AlertTriangle,
 } from 'lucide-react'
 import type { CampaignClassification, CampaignWithMetrics, RecommendationAction, RecommendationConfidence } from '@/shared/types/database'
 
@@ -22,12 +22,14 @@ const recIcons: Record<RecommendationAction, typeof TrendingUp> = {
   SCALE: TrendingUp, MONITOR: Eye, PAUSE: Pause,
   REVIEW_CREATIVE: Palette, REVIEW_TARGETING: Target, WAIT: Clock,
   FIX_LANDING: ExternalLink, REDUCE_BUDGET: TrendingDown,
+  CHECK_DELIVERY: AlertTriangle,
 }
 
 const recColors: Record<RecommendationAction, string> = {
   SCALE: 'text-green-400', MONITOR: 'text-blue-400', PAUSE: 'text-red-400',
   REVIEW_CREATIVE: 'text-purple-400', REVIEW_TARGETING: 'text-orange-400', WAIT: 'text-zinc-400',
   FIX_LANDING: 'text-amber-400', REDUCE_BUDGET: 'text-red-300',
+  CHECK_DELIVERY: 'text-amber-400',
 }
 
 const confidenceDots: Record<RecommendationConfidence, { dots: number; color: string; label: string }> = {
@@ -72,6 +74,7 @@ const recFilterOptions: { value: RecommendationAction | 'ALL'; label: string }[]
   { value: 'SCALE', label: 'Escalar' },
   { value: 'MONITOR', label: 'Vigilar' },
   { value: 'PAUSE', label: 'Pausar' },
+  { value: 'CHECK_DELIVERY', label: 'Sin entrega' },
   { value: 'REVIEW_CREATIVE', label: 'Creativo' },
   { value: 'REVIEW_TARGETING', label: 'Segmentación' },
   { value: 'WAIT', label: 'Esperar' },

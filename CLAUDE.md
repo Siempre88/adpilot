@@ -518,6 +518,17 @@ npm run lint         # ESLint
   motor se multiplica por `config.moneyScale`; la meta de costo del usuario NO se escala.
 - **Aplicar en**: Cualquier pantalla, texto o regla que toque dinero.
 
+### 2026-11-29: Un dia sin fila no es "sin datos": es un dia sin entrega
+- **Error**: Meta no devuelve fila para un dia sin impresiones. El motor sumaba "los dias
+  con datos" y una campaña ganadora que llevaba 3 dias detenida seguia saliendo "Escalar".
+- **Fix**: `lib/scoring/delivery.ts` (`deliveryInfo`, `stoppedDelivering`). El sync mide el
+  hueco entre el ultimo dia con entrega y "hoy" en la zona horaria de la cuenta. Con 2 dias
+  completos sin entrega y campaña activa: señal `no_delivery` → accion `CHECK_DELIVERY`
+  ("Revisar entrega"), que manda sobre las demas y anula `ready_to_scale` / `underspend`.
+- **Ojo**: `campaign_signals.signal_type` tiene CHECK en la base (migracion 009). Un tipo de
+  señal nuevo sin migracion falla en silencio al guardarse.
+- **Aplicar en**: Toda regla que recomiende gastar mas; todo tipo de señal nuevo.
+
 ---
 
 *V5: La fabrica construye, lanza, opera y APRENDE. El usuario habla, tu construyes Y operas.*

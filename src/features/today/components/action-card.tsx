@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { cn } from '@/lib/utils'
 import {
-  ArrowRight, Pause, TrendingUp, Palette, Target, ExternalLink, TrendingDown, Eye, Clock,
+  ArrowRight, Pause, TrendingUp, Palette, Target, ExternalLink, TrendingDown, Eye, Clock, AlertTriangle,
 } from 'lucide-react'
 import type { RecommendationAction, RecommendationConfidence, RecommendationUrgency } from '@/shared/types/database'
 import type { TodayAction } from '../types'
@@ -23,6 +23,7 @@ const ACTION_META: Record<RecommendationAction, {
   REDUCE_BUDGET:    { verb: 'Baja budget',     icon: TrendingDown, tint: 'glass-danger',  iconColor: 'text-red-300',    short: 'BAJAR $' },
   MONITOR:          { verb: 'Vigila',          icon: Eye,          tint: 'glass',         iconColor: 'text-blue-300',   short: 'VIGILAR' },
   WAIT:             { verb: 'Espera',          icon: Clock,        tint: 'glass',         iconColor: 'text-zinc-400',   short: 'ESPERAR' },
+  CHECK_DELIVERY:   { verb: 'Revisa la entrega', icon: AlertTriangle, tint: 'glass-warning', iconColor: 'text-amber-300', short: 'SIN ENTREGA' },
 }
 
 const URGENCY_META: Record<RecommendationUrgency, { label: string; color: string }> = {

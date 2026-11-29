@@ -347,6 +347,7 @@ function shortFromRec(action: RecommendationAction, reason: string): string {
     action === 'REVIEW_TARGETING' ? 'Revisar segmentación' :
     action === 'FIX_LANDING' ? 'Revisar landing' :
     action === 'REDUCE_BUDGET' ? 'Bajar presupuesto' :
+    action === 'CHECK_DELIVERY' ? 'Revisar entrega' :
     action === 'WAIT' ? 'Esperar' : 'Vigilar'
   // Truncate reason to keep short
   const shortReason = reason.length > 80 ? reason.slice(0, 77) + '…' : reason
@@ -429,6 +430,7 @@ function actionVerb(a: RecommendationAction): string {
     case 'REDUCE_BUDGET':    return 'Baja el presupuesto de'
     case 'MONITOR':          return 'Vigila'
     case 'WAIT':             return 'Espera con'
+    case 'CHECK_DELIVERY':   return 'Revisa por qué no entrega'
   }
 }
 

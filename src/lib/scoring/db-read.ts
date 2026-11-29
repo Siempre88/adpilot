@@ -29,6 +29,7 @@ const ACTION_LABELS: Record<RecommendationAction, string> = {
   REDUCE_BUDGET: 'Reducir presupuesto',
   MONITOR: 'Vigilar',
   WAIT: 'Esperar',
+  CHECK_DELIVERY: 'Revisar entrega',
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100
@@ -177,6 +178,7 @@ export async function getCampaignsFromDB(
 
 function priorityFromAction(action: RecommendationAction, impactType: ImpactType): CampaignRecommendation['priority'] {
   if (action === 'PAUSE' || action === 'FIX_LANDING') return 'urgent'
+  if (action === 'CHECK_DELIVERY') return 'risk'
   if (action === 'SCALE') return 'opportunity'
   if (action === 'REVIEW_CREATIVE' || action === 'REVIEW_TARGETING' || action === 'REDUCE_BUDGET') {
     return impactType === 'loss_prevention' ? 'risk' : 'opportunity'

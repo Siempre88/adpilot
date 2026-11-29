@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { cn, formatCurrency, formatPercent } from '@/lib/utils'
 import {
   Pause, TrendingUp, Palette, Target, ExternalLink, TrendingDown, Eye, Clock,
-  ChevronDown, Check, ArrowRight, Loader2,
+  ChevronDown, Check, ArrowRight, Loader2, AlertTriangle,
 } from 'lucide-react'
 import type { RecommendationAction, RecommendationConfidence, RecommendationUrgency, SignalSeverity } from '@/shared/types/database'
 import type { RecommendationDetail } from '../types'
@@ -25,6 +25,7 @@ const ACTION_META: Record<RecommendationAction, {
   REDUCE_BUDGET:    { icon: TrendingDown, tint: 'glass-danger',  iconColor: 'text-red-300',     short: 'BAJAR $' },
   MONITOR:          { icon: Eye,          tint: 'glass',         iconColor: 'text-blue-300',    short: 'VIGILAR' },
   WAIT:             { icon: Clock,        tint: 'glass',         iconColor: 'text-zinc-400',    short: 'ESPERAR' },
+  CHECK_DELIVERY:   { icon: AlertTriangle, tint: 'glass-warning', iconColor: 'text-amber-300',  short: 'SIN ENTREGA' },
 }
 
 const URGENCY_META: Record<RecommendationUrgency, { label: string; color: string }> = {

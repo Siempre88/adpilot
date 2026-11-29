@@ -53,6 +53,7 @@ const ACTION_LABELS: Record<RecommendationAction, string> = {
   REDUCE_BUDGET: 'Reducir presupuesto',
   MONITOR: 'Vigilar',
   WAIT: 'Esperar',
+  CHECK_DELIVERY: 'Revisar entrega',
 }
 
 const SIGNAL_LABELS: Record<SignalType, string> = {
@@ -66,6 +67,7 @@ const SIGNAL_LABELS: Record<SignalType, string> = {
   overspend: 'Gasto desproporcionado',
   underspend: 'Gasto bajo',
   learning_limited: 'Aprendizaje limitado',
+  no_delivery: 'Sin entrega',
 }
 
 // ─── Public ───
@@ -339,6 +341,7 @@ function severityFromAction(a: RecommendationAction): SignalSeverity {
   switch (a) {
     case 'PAUSE':
     case 'FIX_LANDING':
+    case 'CHECK_DELIVERY':
       return 'high'
     case 'REDUCE_BUDGET':
     case 'REVIEW_CREATIVE':
@@ -434,6 +437,8 @@ function nextStep(action: RecommendationAction): string {
       return 'Sin acción. Revisa de nuevo en 2-3 días.'
     case 'WAIT':
       return 'Deja correr. Vuelve cuando haya $10-15 de gasto.'
+    case 'CHECK_DELIVERY':
+      return 'Abre la campaña en Meta Ads Manager y mira la columna Entrega. Revisa el método de pago, el límite de gasto de la cuenta, si algún anuncio fue rechazado y la fecha de fin del conjunto de anuncios.'
   }
 }
 
@@ -445,7 +450,7 @@ function buildFilters(details: RecommendationDetail[]): FilterOption[] {
   }
   // Show pills only for actions that have at least one rec, plus 'all'
   const actionOrder: RecommendationAction[] = [
-    'PAUSE', 'SCALE', 'REVIEW_CREATIVE', 'REVIEW_TARGETING', 'FIX_LANDING', 'REDUCE_BUDGET', 'MONITOR', 'WAIT',
+    'CHECK_DELIVERY', 'PAUSE', 'SCALE', 'REVIEW_CREATIVE', 'REVIEW_TARGETING', 'FIX_LANDING', 'REDUCE_BUDGET', 'MONITOR', 'WAIT',
   ]
   const out: FilterOption[] = [{ key: 'all', label: 'Todas', count: details.length }]
   for (const a of actionOrder) {

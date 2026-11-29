@@ -109,6 +109,7 @@ export type SignalType =
   | 'overspend'
   | 'underspend'
   | 'learning_limited'
+  | 'no_delivery'
 
 export type SignalSeverity = 'critical' | 'high' | 'medium' | 'low'
 
@@ -225,6 +226,8 @@ export type RecommendationAction =
   // Día 3 additions:
   | 'FIX_LANDING'
   | 'REDUCE_BUDGET'
+  // La campaña figura activa pero dejó de entregar: nada que optimizar hasta que vuelva.
+  | 'CHECK_DELIVERY'
 
 export type RecommendationConfidence = 'low' | 'medium' | 'high'
 

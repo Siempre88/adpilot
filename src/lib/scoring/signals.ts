@@ -4,6 +4,7 @@
 
 import { DEFAULT_CONFIG, money, type ScoringConfig } from './config'
 import { profitabilityUnknown } from './classify'
+import { spanishDate, stoppedDelivering, type DeliveryInfo } from './delivery'
 import { measuresConversions, type ObjectiveKind } from './objective'
 import type {
   CampaignClassification,
@@ -26,21 +27,28 @@ export interface SignalContext {
   objective?: ObjectiveKind
   // Contexto opcional para señales de tendencia (Día 4+):
   prevMetrics?: MetricSet
+  // Último día con entrega. Sin esto el motor no sabe si la campaña se detuvo.
+  delivery?: DeliveryInfo
 }
 
 export function detectSignals(ctx: SignalContext): Signal[] {
   const config = ctx.config ?? DEFAULT_CONFIG
   const signals: Signal[] = []
 
-  // Sin datos suficientes no se emite ninguna señal: una decisión con pocas
-  // horas o pocos dólares es ruido presentado como certeza.
+  // "Sin entrega" no depende de cuántos datos haya: es un hecho, no un juicio.
+  const noDelivery = detectNoDelivery(ctx)
+
+  // Sin datos suficientes no se emite ninguna otra señal: una decisión con
+  // pocas horas o pocos dólares es ruido presentado como certeza.
   if (
     ctx.classification === 'no_data' ||
     ctx.classification === 'learning' ||
     ctx.classification === 'new'
   ) {
-    return signals
+    return noDelivery
   }
+
+  signals.push(...noDelivery)
 
   signals.push(...detectZombie(ctx, config))
   signals.push(...detectCreativeFatigue(ctx, config))
@@ -59,6 +67,14 @@ export function detectSignals(ctx: SignalContext): Signal[] {
   if (signals.some(s => s.type === 'ready_to_scale')) {
     for (let i = signals.length - 1; i >= 0; i--) {
       if (signals[i].type === 'learning_limited') signals.splice(i, 1)
+    }
+  }
+
+  // Una campaña que no está entregando no se escala: subirle el presupuesto
+  // no cambia nada hasta que se resuelva por qué se detuvo.
+  if (noDelivery.length > 0) {
+    for (let i = signals.length - 1; i >= 0; i--) {
+      if (signals[i].type === 'ready_to_scale' || signals[i].type === 'underspend') signals.splice(i, 1)
     }
   }
 
@@ -86,6 +102,26 @@ function isProfitabilityUnknown(ctx: SignalContext, c: ScoringConfig): boolean {
 
 // ─── Individual rules ───
 // Each returns [] (no signal) or [signal]. Pure functions.
+
+function detectNoDelivery(ctx: SignalContext): Signal[] {
+  const d = ctx.delivery
+  if (!stoppedDelivering(d) || !d.lastDeliveryDate) return []
+
+  const withIssues = (d.effectiveStatus ?? '').toUpperCase() === 'WITH_ISSUES'
+  const lead = withIssues
+    ? 'Meta reporta un problema con esta campaña.'
+    : 'Figura activa pero no está gastando.'
+
+  return [{
+    type: 'no_delivery',
+    severity: 'high',
+    confidence: 'high',
+    explanation: `Sin entrega desde el ${spanishDate(d.lastDeliveryDate)}: ${d.idleDays} días completos sin mostrar anuncios. ${lead} Revisa en el Administrador de anuncios el método de pago, el límite de gasto de la cuenta, si el anuncio fue rechazado y si el conjunto de anuncios terminó o está pausado.`,
+    impact_value: 0,
+    impact_type: 'loss_prevention',
+    triggered_metrics: { idle_days: d.idleDays, last_delivery: d.lastDeliveryDate },
+  }]
+}
 
 function detectZombie(ctx: SignalContext, c: ScoringConfig): Signal[] {
   const m = ctx.metrics

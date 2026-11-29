@@ -2,7 +2,7 @@
 
 import { cn, formatCurrency, formatPercent } from '@/lib/utils'
 import {
-  AlertOctagon, Palette, Target, ExternalLink, TrendingDown, Eye,
+  AlertOctagon, AlertTriangle, Palette, Target, ExternalLink, TrendingDown, Eye,
 } from 'lucide-react'
 import type { RecommendationAction, SignalSeverity } from '@/shared/types/database'
 import type { CampaignChoice } from '../types'
@@ -10,6 +10,7 @@ import type { CampaignChoice } from '../types'
 const ACTION_ICON: Record<RecommendationAction, typeof Palette> = {
   PAUSE: AlertOctagon, SCALE: Palette, REVIEW_CREATIVE: Palette, REVIEW_TARGETING: Target,
   FIX_LANDING: ExternalLink, REDUCE_BUDGET: TrendingDown, MONITOR: Eye, WAIT: Eye,
+  CHECK_DELIVERY: AlertTriangle,
 }
 
 const SEVERITY_DOT: Record<SignalSeverity, string> = {

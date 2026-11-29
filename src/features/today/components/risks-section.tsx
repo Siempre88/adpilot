@@ -7,6 +7,7 @@ import type { SignalSeverity, SignalType } from '@/shared/types/database'
 import type { RiskCard } from '../types'
 
 const SIGNAL_LABELS: Record<SignalType, string> = {
+  no_delivery:         'Sin entrega',
   zombie_campaign:     'Campaña zombie',
   creative_fatigue:    'Fatiga creativa',
   high_cpa:            'CPA alto',
